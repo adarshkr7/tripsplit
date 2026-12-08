@@ -1,6 +1,9 @@
 import type {
   Expense,
+  ExpenseComment,
   ExpenseSplit,
+  ExpenseSplitAdjustment,
+  ReconciliationEvent,
   RouteLeg,
   RouteStop,
   SettlementRecord,
@@ -35,7 +38,10 @@ export interface TripActivity {
 
 export type {
   Expense,
+  ExpenseComment,
   ExpenseSplit,
+  ExpenseSplitAdjustment,
+  ReconciliationEvent,
   RouteLeg,
   RouteStop,
   SettlementRecord,

@@ -8,10 +8,11 @@ import type { RouteLeg, RouteStop } from '@/types/trip';
 interface RouteMapProps {
   stops: RouteStop[];
   legs: RouteLeg[];
+  spendByStop?: Record<string, string>;
   onSelectStop?: (stopId: string) => void;
 }
 
-export function RouteMap({ stops, legs, onSelectStop }: RouteMapProps) {
+export function RouteMap({ stops, legs, spendByStop = {}, onSelectStop }: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
@@ -31,13 +32,20 @@ export function RouteMap({ stops, legs, onSelectStop }: RouteMapProps) {
 
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
 
+      map.on('style.load', () => {
+        setMapReady(true);
+        setMapError(false);
+      });
+
       map.on('load', () => {
         setMapReady(true);
+        setMapError(false);
       });
 
       map.on('error', () => {
-        // Keep functional even if vector tiles fail offline
-        setMapError(true);
+        if (!map.isStyleLoaded()) {
+          setMapError(true);
+        }
       });
 
       mapRef.current = map;
@@ -73,8 +81,13 @@ export function RouteMap({ stops, legs, onSelectStop }: RouteMapProps) {
       el.title = stop.name;
       el.onclick = () => onSelectStop?.(stop.id);
 
+      const spendLabel = spendByStop[stop.id];
       const popup = new maplibregl.Popup({ offset: 18 }).setHTML(
         `<div style="font-family:sans-serif;font-size:12px;"><strong>${index + 1}. ${stop.name}</strong>${
+          spendLabel
+            ? `<div style="color:#4f46e5;font-weight:700;margin-top:2px;">Spend: ${spendLabel}</div>`
+            : ''
+        }${
           stop.notes ? `<div style="color:#475569;margin-top:2px;">${stop.notes}</div>` : ''
         }</div>`
       );
@@ -166,7 +179,7 @@ export function RouteMap({ stops, legs, onSelectStop }: RouteMapProps) {
         },
       });
     }
-  }, [stops, legs, mapReady, onSelectStop]);
+  }, [stops, legs, mapReady, onSelectStop, spendByStop]);
 
   const geocodedCount = stops.filter((s) => s.lat != null && s.lng != null).length;
 

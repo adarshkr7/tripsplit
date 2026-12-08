@@ -4,6 +4,7 @@ import { createBrowserClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 let browserClient: SupabaseClient | null = null;
+let inFlightAuth: Promise<string> | null = null;
 
 export function getSupabaseConfig() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
@@ -27,17 +28,40 @@ export function createClient(): SupabaseClient {
 }
 
 export async function ensureAnonymousSession(supabase: SupabaseClient): Promise<string> {
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
+  if (inFlightAuth) return inFlightAuth;
 
-  if (session?.user?.id) {
-    return session.user.id;
-  }
+  inFlightAuth = (async () => {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
 
-  const { data, error } = await supabase.auth.signInAnonymously();
-  if (error || !data.user) {
-    throw new Error(error?.message ?? 'Failed to start anonymous session');
+    if (session?.user?.id) {
+      return session.user.id;
+    }
+
+    const { data, error } = await supabase.auth.signInAnonymously();
+    if (error || !data.user) {
+      throw new Error(error?.message ?? 'Failed to start anonymous session');
+    }
+    return data.user.id;
+  })().finally(() => {
+    inFlightAuth = null;
+  });
+
+  return inFlightAuth;
+}
+
+export async function getAuthHeaders(): Promise<Record<string, string>> {
+  try {
+    const supabase = createClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (session?.access_token) {
+      return { Authorization: `Bearer ${session.access_token}` };
+    }
+  } catch {
+    // Ignore if client not initialized
   }
-  return data.user.id;
+  return {};
 }

@@ -458,3 +458,140 @@ describe('P0: PostgreSQL RLS Security, Atomic RPCs, Rollback & Concurrency', () 
     expect(settleErr).toBeNull();
   }, 30000);
 });
+
+describe('Tier 0 DB Enhancements: Append-Only Reconciliation, Rate Limiter & Lifecycle Guards', () => {
+  it('Tests apply_member_date_reconciliation, rate limiter RPC, and admin/member deletion guards', async () => {
+    const { client: adminSb } = await createAuthedAnonClient();
+    const { client: memberSb } = await createAuthedAnonClient();
+
+    const { data: tripId } = await adminSb.rpc('create_trip_with_setup', {
+      p_name: 'Tier0 Ledger Test',
+      p_origin: 'Delhi',
+      p_destination: 'Jaipur',
+      p_start_date: '2026-12-01',
+      p_end_date: '2026-12-05',
+      p_base_currency: 'INR',
+      p_creator_name: 'Aman',
+    });
+    expect(tripId).toBeTruthy();
+
+    try {
+      const { data: tripRow } = await adminSb.from('trips').select('*').eq('id', tripId).single();
+      const { data: joinRes } = await memberSb.rpc('join_trip_by_code', {
+        p_join_code: tripRow.join_code,
+        p_display_name: 'Neha',
+        p_joined_at: '2026-12-04',
+      });
+      const nehaId = joinRes.member_id as string;
+
+      const { data: members } = await adminSb.from('trip_members').select('*').eq('trip_id', tripId);
+      const aman = members!.find((m) => m.display_name === 'Aman')!;
+
+      // Create Day 1 expense split 100% to Aman (Neha joined Day 4)
+      const { data: expId } = await adminSb.rpc('save_expense_with_splits', {
+        p_trip_id: tripId,
+        p_expense_id: null,
+        p_expected_version: null,
+        p_stop_id: null,
+        p_title: 'Day 1 Hotel',
+        p_category: 'stay',
+        p_expense_date: '2026-12-01',
+        p_paid_by_member_id: aman.id,
+        p_split_type: 'equal',
+        p_is_fixed_cost: true,
+        p_amount_minor: 100000,
+        p_original_currency: 'INR',
+        p_original_amount_minor: 100000,
+        p_fx_rate: 1,
+        p_splits: [{ member_id: aman.id, share_minor: 100000, override_reason: null }],
+      });
+
+      // 1. Non-admin member cannot invoke apply_member_date_reconciliation
+      const nonAdminRecon = await memberSb.rpc('apply_member_date_reconciliation', {
+        p_trip_id: tripId,
+        p_target_member_id: nehaId,
+        p_new_joined_at: '2026-12-01',
+        p_new_left_at: null,
+        p_reason: 'Sneak',
+        p_adjustments: [
+          { expense_id: expId, member_id: aman.id, delta_minor: -50000 },
+          { expense_id: expId, member_id: nehaId, delta_minor: 50000 },
+        ],
+      });
+      expect(nonAdminRecon.error?.message).toContain('FORBIDDEN');
+
+      // 2. Non-zero-sum adjustment rejected atomically
+      const badSumRecon = await adminSb.rpc('apply_member_date_reconciliation', {
+        p_trip_id: tripId,
+        p_target_member_id: nehaId,
+        p_new_joined_at: '2026-12-01',
+        p_new_left_at: null,
+        p_reason: 'Bad sum',
+        p_adjustments: [
+          { expense_id: expId, member_id: aman.id, delta_minor: -40000 },
+          { expense_id: expId, member_id: nehaId, delta_minor: 50000 },
+        ],
+      });
+      expect(badSumRecon.error?.message).toContain('Zero-sum invariant violated');
+
+      // 3. Valid zero-sum reconciliation succeeds & preserves original expense_splits row
+      const { data: revId, error: revErr } = await adminSb.rpc('apply_member_date_reconciliation', {
+        p_trip_id: tripId,
+        p_target_member_id: nehaId,
+        p_new_joined_at: '2026-12-01',
+        p_new_left_at: null,
+        p_reason: 'Neha arrived Day 1',
+        p_adjustments: [
+          { expense_id: expId, member_id: aman.id, delta_minor: -50000 },
+          { expense_id: expId, member_id: nehaId, delta_minor: 50000 },
+        ],
+      });
+      expect(revErr).toBeNull();
+      expect(revId).toBeTruthy();
+
+      const { data: origSplits } = await adminSb
+        .from('expense_splits')
+        .select('*')
+        .eq('expense_id', expId);
+      expect(origSplits).toHaveLength(1);
+      expect(origSplits![0].share_minor).toBe(100000); // Strictly immutable!
+
+      const { data: adjRows } = await adminSb
+        .from('expense_split_adjustments')
+        .select('*')
+        .eq('reconciliation_event_id', revId);
+      expect(adjRows).toHaveLength(2);
+
+      // 4. Lifecycle guards: cannot delete last Admin or member with financial history
+      const delAdmin = await adminSb.from('trip_members').delete().eq('id', aman.id);
+      expect(delAdmin.error).not.toBeNull();
+
+      const delNeha = await adminSb.from('trip_members').delete().eq('id', nehaId);
+      expect(delNeha.error?.message).toContain('Cannot delete a member');
+
+      // 5. Shared-store rate limiter RPC enforces quota
+      const bucket = `test_bucket_${Date.now()}`;
+      const r1 = await adminSb.rpc('check_and_increment_rate_limit', {
+        p_bucket_key: bucket,
+        p_max_requests: 2,
+        p_window_seconds: 60,
+      });
+      const r2 = await adminSb.rpc('check_and_increment_rate_limit', {
+        p_bucket_key: bucket,
+        p_max_requests: 2,
+        p_window_seconds: 60,
+      });
+      const r3 = await adminSb.rpc('check_and_increment_rate_limit', {
+        p_bucket_key: bucket,
+        p_max_requests: 2,
+        p_window_seconds: 60,
+      });
+      expect(r1.data?.[0]?.allowed).toBe(true);
+      expect(r2.data?.[0]?.allowed).toBe(true);
+      expect(r3.data?.[0]?.allowed).toBe(false);
+      expect(r3.data?.[0]?.retry_after_seconds).toBeGreaterThan(0);
+    } finally {
+      await adminSb.from('trips').delete().eq('id', tripId);
+    }
+  }, 30000);
+});

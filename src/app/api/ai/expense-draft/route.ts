@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { guardAuthenticatedAiRoute } from '@/lib/security/apiGuard';
 
 const DraftSchema = z.object({
   title: z.string(),
@@ -49,6 +50,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       text?: string;
+      tripId?: string;
       memberNames?: string[];
     };
     const text = (body.text ?? '').trim().slice(0, 220);
@@ -59,6 +61,15 @@ export async function POST(req: NextRequest) {
     if (!text) {
       return NextResponse.json({ error: 'Input text required' }, { status: 400 });
     }
+
+    const guard = await guardAuthenticatedAiRoute({
+      req,
+      tripId: body.tripId?.trim() || null,
+      bucketPrefix: 'expense_draft',
+      maxRequests: 25,
+      windowSeconds: 900,
+    });
+    if (!guard.ok) return guard.response;
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (apiKey) {

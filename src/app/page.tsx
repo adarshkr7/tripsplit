@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { PlaceAutocomplete, type PlaceSelection } from '@/components/PlaceAutocomplete';
+import { ThemeToggle } from '@/components/ThemeToggle';
 import { parseCurrencyToMinor } from '@/lib/finance/splitter';
 import type { TravelMode } from '@/lib/finance/types';
 import { createClient, ensureAnonymousSession, getSupabaseConfig } from '@/lib/supabase/client';
@@ -131,29 +132,34 @@ export default function HomePage() {
   }
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-indigo-50/70 via-slate-50 to-white">
-      <header className="border-b border-slate-200/80 bg-white/80 backdrop-blur-md">
+    <main className="min-h-screen bg-gradient-to-b from-indigo-50/70 via-slate-50 to-white dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
+      <header className="border-b border-slate-200/80 bg-white/80 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/80">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
               <Compass className="h-5 w-5" />
             </div>
             <div>
-              <span className="text-lg font-bold tracking-tight text-slate-900">TripSplit</span>
-              <span className="ml-2 hidden rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 sm:inline-block">
+              <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                TripSplit
+              </span>
+              <span className="ml-2 hidden rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 sm:inline-block">
                 Real-Time Multi-Stop Planner
               </span>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowCreate(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-slate-800"
-          >
-            <Plus className="h-4 w-4" />
-            New Trip
-          </button>
+          <div className="flex items-center gap-2">
+            <ThemeToggle />
+            <button
+              type="button"
+              onClick={() => setShowCreate(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700"
+            >
+              <Plus className="h-4 w-4" />
+              New Trip
+            </button>
+          </div>
         </div>
       </header>
 

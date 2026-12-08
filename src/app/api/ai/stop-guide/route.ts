@@ -6,7 +6,7 @@ import {
   normalizeCityKey,
   type StopGuideData,
 } from '@/lib/ai/staticGuides';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import { guardAuthenticatedAiRoute } from '@/lib/security/apiGuard';
 
 const GuideSchema = z.object({
   city: z.string(),
@@ -25,31 +25,41 @@ const MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
 
 export async function POST(req: NextRequest) {
   try {
-    const { cityName } = (await req.json()) as { cityName?: string };
+    const { cityName, tripId } = (await req.json()) as {
+      cityName?: string;
+      tripId?: string;
+    };
     const cleanCity = (cityName ?? '').trim().slice(0, 80);
     if (!cleanCity) {
       return NextResponse.json({ error: 'City name required' }, { status: 400 });
     }
 
+    const guard = await guardAuthenticatedAiRoute({
+      req,
+      tripId: tripId?.trim() || null,
+      bucketPrefix: 'stop_guide',
+      maxRequests: 30,
+      windowSeconds: 900,
+    });
+    if (!guard.ok) return guard.response;
+
     const cityKey = normalizeCityKey(cleanCity);
-    const supabase = await createServerSupabaseClient();
+    const { supabase } = guard;
 
     // 1. Check global Supabase city cache first
-    if (supabase) {
-      const { data: cached } = await supabase
-        .from('stop_ai_guides')
-        .select('guide_json')
-        .eq('city_key', cityKey)
-        .maybeSingle();
+    const { data: cached } = await supabase
+      .from('stop_ai_guides')
+      .select('guide_json')
+      .eq('city_key', cityKey)
+      .maybeSingle();
 
-      if (cached?.guide_json) {
-        const parsed = GuideSchema.safeParse(cached.guide_json);
-        if (parsed.success) {
-          return NextResponse.json({
-            ...parsed.data,
-            source: 'cache',
-          } satisfies StopGuideData);
-        }
+    if (cached?.guide_json) {
+      const parsed = GuideSchema.safeParse(cached.guide_json);
+      if (parsed.success) {
+        return NextResponse.json({
+          ...parsed.data,
+          source: 'cache',
+        } satisfies StopGuideData);
       }
     }
 
@@ -102,13 +112,11 @@ export async function POST(req: NextRequest) {
           if (text) {
             const parsed = GuideSchema.safeParse(JSON.parse(text));
             if (parsed.success) {
-              if (supabase) {
-                await supabase.from('stop_ai_guides').upsert({
-                  city_key: cityKey,
-                  guide_json: parsed.data,
-                  model_used: model,
-                });
-              }
+              await supabase.from('stop_ai_guides').upsert({
+                city_key: cityKey,
+                guide_json: parsed.data,
+                model_used: model,
+              });
               return NextResponse.json({
                 ...parsed.data,
                 source: 'ai',

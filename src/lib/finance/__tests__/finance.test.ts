@@ -377,3 +377,307 @@ describe('TripSplit Deterministic Finance Engine (Section 5 & Section 9)', () =>
     expect(metrics.durationMins).toBeGreaterThan(200);
   });
 });
+
+import { computeEffectiveFinancialTimeline } from '../analytics';
+import { checkRouteScheduleSanity } from '../haversine';
+import { computeEffectiveSplits, previewMemberDateReconciliation } from '../reconciliation';
+import { buildDebtSimplificationModel, solveMinimalSettlements } from '../settlement';
+import type { ExpenseSplitAdjustment, RouteLeg, RouteStop, SettlementRecord } from '../types';
+
+describe('Tier 0: Reconciliation Ledger, Bilateral Graph, Timeline & Schedule Sanity', () => {
+  it('Reconciles member date changes via zero-sum adjustments without mutating original splits', () => {
+    const aman = makeMember('m1', 'Aman', '2026-12-01', null, 'admin');
+    const riya = makeMember('m2', 'Riya', '2026-12-01');
+    const karan = makeMember('m3', 'Karan', '2026-12-01');
+    const neha = makeMember('m4', 'Neha', '2026-12-04');
+    const members = [aman, riya, karan, neha];
+
+    const expenses: Expense[] = [
+      {
+        id: 'e1',
+        trip_id: 't1',
+        stop_id: null,
+        title: 'Jaipur Hotel',
+        category: 'stay',
+        expense_date: '2026-12-01',
+        paid_by_member_id: 'm1',
+        split_type: 'equal',
+        is_fixed_cost: true,
+        amount_minor: 900000,
+        original_currency: 'INR',
+        original_amount_minor: 900000,
+        fx_rate: 1,
+        version: 1,
+      },
+      {
+        id: 'e2',
+        trip_id: 't1',
+        stop_id: null,
+        title: 'Jaipur Dinner',
+        category: 'food',
+        expense_date: '2026-12-02',
+        paid_by_member_id: 'm2',
+        split_type: 'equal',
+        is_fixed_cost: false,
+        amount_minor: 240000,
+        original_currency: 'INR',
+        original_amount_minor: 240000,
+        fx_rate: 1,
+        version: 1,
+      },
+    ];
+
+    const originalSplits: ExpenseSplit[] = [
+      { expense_id: 'e1', member_id: 'm1', share_minor: 300000, override_reason: null },
+      { expense_id: 'e1', member_id: 'm2', share_minor: 300000, override_reason: null },
+      { expense_id: 'e1', member_id: 'm3', share_minor: 300000, override_reason: null },
+      { expense_id: 'e2', member_id: 'm1', share_minor: 80000, override_reason: null },
+      { expense_id: 'e2', member_id: 'm2', share_minor: 80000, override_reason: null },
+      { expense_id: 'e2', member_id: 'm3', share_minor: 80000, override_reason: null },
+    ];
+
+    // Admin moves Neha's join date back to Day 1
+    const preview = previewMemberDateReconciliation({
+      members,
+      targetMemberId: 'm4',
+      newJoinedAt: '2026-12-01',
+      newLeftAt: null,
+      tripStartDate: '2026-12-01',
+      expenses,
+      splits: originalSplits,
+      adjustments: [],
+    });
+
+    expect(preview.affectedExpenses).toHaveLength(2);
+
+    // Every expense's delta sum is strictly 0
+    for (const exp of preview.affectedExpenses) {
+      const sum = exp.memberDeltas.reduce((acc, d) => acc + d.deltaMinor, 0);
+      expect(sum).toBe(0);
+    }
+
+    const adjRows: ExpenseSplitAdjustment[] = preview.adjustments.map((a, idx) => ({
+      id: `adj-${idx}`,
+      reconciliation_event_id: 'rev-1',
+      trip_id: 't1',
+      ...a,
+      created_at: '2026-12-04T12:00:00Z',
+    }));
+
+    const effective = computeEffectiveSplits(originalSplits, adjRows);
+    expect(effective.get('e1')?.get('m4')?.effectiveMinor).toBe(225000);
+    expect(effective.get('e1')?.get('m1')?.effectiveMinor).toBe(225000);
+    expect(effective.get('e2')?.get('m4')?.effectiveMinor).toBe(60000);
+    // Original split row for m1 on e1 remains untouched
+    expect(originalSplits[0].share_minor).toBe(300000);
+  });
+
+  it('Solves k=16 Exact Subset-Sum DP with k - K optimal transfers and bilateral flow conservation', () => {
+    // 16 members grouped into 4 independent zero-sum subgroups of 4 => k=16, K=4 => optimal=12 transfers
+    const members: TripMember[] = Array.from({ length: 16 }, (_, i) =>
+      makeMember(`p${i}`, `P${i}`, '2026-12-01')
+    );
+    const nodes = [
+      { memberId: 'p0', amount: 300 },
+      { memberId: 'p1', amount: -100 },
+      { memberId: 'p2', amount: -100 },
+      { memberId: 'p3', amount: -100 },
+      { memberId: 'p4', amount: 400 },
+      { memberId: 'p5', amount: -200 },
+      { memberId: 'p6', amount: -100 },
+      { memberId: 'p7', amount: -100 },
+      { memberId: 'p8', amount: 500 },
+      { memberId: 'p9', amount: -250 },
+      { memberId: 'p10', amount: -150 },
+      { memberId: 'p11', amount: -100 },
+      { memberId: 'p12', amount: 600 },
+      { memberId: 'p13', amount: -300 },
+      { memberId: 'p14', amount: -200 },
+      { memberId: 'p15', amount: -100 },
+    ];
+    const map = new Map(members.map((m) => [m.id, m]));
+    const solved = solveMinimalSettlements(nodes, map);
+    expect(solved.algorithmUsed).toBe('exact_dp');
+    expect(solved.kActiveMembers).toBe(16);
+    expect(solved.kSubgroups).toBe(4);
+    expect(solved.transfers).toHaveLength(12);
+  });
+
+  it('Timeline slider separates Pre-Trip, Day-N, and post-trip Day-7 settlement cleanly', () => {
+    const aman = makeMember('m1', 'Aman', '2026-12-01', null, 'admin');
+    const riya = makeMember('m2', 'Riya', '2026-12-01');
+    const expenses: Expense[] = [
+      {
+        id: 'pre',
+        trip_id: 't1',
+        stop_id: null,
+        title: 'Train Tickets',
+        category: 'transport',
+        expense_date: '2026-11-28',
+        paid_by_member_id: 'm1',
+        split_type: 'equal',
+        is_fixed_cost: true,
+        amount_minor: 200000,
+        original_currency: 'INR',
+        original_amount_minor: 200000,
+        fx_rate: 1,
+        version: 1,
+      },
+      {
+        id: 'd2',
+        trip_id: 't1',
+        stop_id: null,
+        title: 'Dinner',
+        category: 'food',
+        expense_date: '2026-12-02',
+        paid_by_member_id: 'm2',
+        split_type: 'equal',
+        is_fixed_cost: false,
+        amount_minor: 100000,
+        original_currency: 'INR',
+        original_amount_minor: 100000,
+        fx_rate: 1,
+        version: 1,
+      },
+    ];
+    const splits: ExpenseSplit[] = [
+      { expense_id: 'pre', member_id: 'm1', share_minor: 100000, override_reason: null },
+      { expense_id: 'pre', member_id: 'm2', share_minor: 100000, override_reason: null },
+      { expense_id: 'd2', member_id: 'm1', share_minor: 50000, override_reason: null },
+      { expense_id: 'd2', member_id: 'm2', share_minor: 50000, override_reason: null },
+    ];
+    const settlements: SettlementRecord[] = [
+      {
+        id: 's1',
+        trip_id: 't1',
+        from_member_id: 'm2',
+        to_member_id: 'm1',
+        amount_minor: 50000,
+        status: 'paid',
+        payment_method: 'upi',
+        reference_note: null,
+        paid_at: '2026-12-07T10:00:00Z', // Day 7 post-trip
+      },
+    ];
+
+    const timeline = computeEffectiveFinancialTimeline({
+      tripStartDate: '2026-12-01',
+      tripEndDate: '2026-12-06',
+      members: [aman, riya],
+      expenses,
+      splits,
+      adjustments: [],
+      settlements,
+    });
+
+    const preTick = timeline.find((t) => t.key === 'pre-trip')!;
+    expect(preTick.totalSpendMinor).toBe(200000);
+    expect(preTick.balances.find((b) => b.memberId === 'm1')?.netMinor).toBe(100000);
+
+    // Day 6 must NOT include Day-7 settlement
+    const day6Tick = timeline.find((t) => t.key === 'day-6')!;
+    expect(day6Tick.balances.find((b) => b.memberId === 'm1')?.netMinor).toBe(50000);
+
+    // Final tick DOES include Day-7 settlement -> Aman net 0
+    const finalTick = timeline.find((t) => t.key === 'final')!;
+    expect(finalTick.balances.find((b) => b.memberId === 'm1')?.netMinor).toBe(0);
+  });
+
+  it('Detects cycles in bilateral graph and flags invalid route schedules', () => {
+    const members = [
+      makeMember('A', 'A', '2026-12-01'),
+      makeMember('B', 'B', '2026-12-01'),
+      makeMember('C', 'C', '2026-12-01'),
+    ];
+    const mkExp = (id: string, payer: string, amt: number): Expense => ({
+      id,
+      trip_id: 't1',
+      stop_id: null,
+      title: id,
+      category: 'food',
+      expense_date: '2026-12-01',
+      paid_by_member_id: payer,
+      split_type: 'exact',
+      is_fixed_cost: false,
+      amount_minor: amt,
+      original_currency: 'INR',
+      original_amount_minor: amt,
+      fx_rate: 1,
+      version: 1,
+    });
+    const model = buildDebtSimplificationModel(
+      [mkExp('1', 'B', 5000), mkExp('2', 'C', 5000), mkExp('3', 'A', 4000)],
+      [
+        { expense_id: '1', member_id: 'A', share_minor: 5000, override_reason: null },
+        { expense_id: '2', member_id: 'B', share_minor: 5000, override_reason: null },
+        { expense_id: '3', member_id: 'C', share_minor: 4000, override_reason: null },
+      ],
+      [],
+      [],
+      members
+    );
+    expect(model.cycleEdgeKeys).toHaveLength(3);
+    expect(model.transfers).toHaveLength(1);
+
+    const stops: RouteStop[] = [
+      {
+        id: 's1',
+        trip_id: 't1',
+        name: 'Delhi',
+        lat: 28.6139,
+        lng: 77.209,
+        sort_key: 'a0',
+        arrival_at: '2026-12-01T10:00:00Z',
+        departure_at: '2026-12-01T08:00:00Z', // Invalid: depart before arrive
+        stay_duration_mins: 60,
+        notes: '',
+        version: 1,
+      },
+      {
+        id: 's2',
+        trip_id: 't1',
+        name: 'Jaipur',
+        lat: 26.9124,
+        lng: 75.7873,
+        sort_key: 'a1',
+        arrival_at: '2026-12-01T09:00:00Z', // Too short for ~4.5h train
+        departure_at: null,
+        stay_duration_mins: 60,
+        notes: '',
+        version: 1,
+      },
+    ];
+    const legs: RouteLeg[] = [
+      {
+        id: 'l1',
+        trip_id: 't1',
+        from_stop_id: 's1',
+        to_stop_id: 's2',
+        travel_mode: 'train',
+        distance_km: 287,
+        duration_mins: 278,
+        polyline_geojson: null,
+        version: 1,
+      },
+    ];
+    const warnings = checkRouteScheduleSanity(stops, legs);
+    expect(warnings.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+import { buildCsvDocument, sanitizeCsvCell } from '../csv';
+
+describe('Tier 3: CSV Formula-Injection Hardening', () => {
+  it('Neutralizes spreadsheet formula payloads starting with =, +, -, @, tab, or CR', () => {
+    expect(sanitizeCsvCell('=CMD("calc")')).toBe('"\'=CMD(""calc"")"');
+    expect(sanitizeCsvCell('+1+1')).toBe('"\'+1+1"');
+    expect(sanitizeCsvCell('-2*3')).toBe('"\'-2*3"');
+    expect(sanitizeCsvCell('@SUM(A1:A2)')).toBe('"\'@SUM(A1:A2)"');
+    expect(sanitizeCsvCell('\tmalicious')).toBe('"\'\tmalicious"');
+    expect(sanitizeCsvCell('\rmalicious')).toBe('"\'\rmalicious"');
+    expect(sanitizeCsvCell('Jaipur Dinner')).toBe('"Jaipur Dinner"');
+
+    const doc = buildCsvDocument(['Title', 'Amount'], [['=HYPERLINK("x")', '1200.00']]);
+    expect(doc).toContain('"\'=HYPERLINK(""x"")"');
+  });
+});

@@ -1,6 +1,10 @@
+import { computeEffectiveSplits } from './reconciliation';
 import type {
+  BilateralDebtEdge,
+  DebtSimplificationModel,
   Expense,
   ExpenseSplit,
+  ExpenseSplitAdjustment,
   MemberBalance,
   SettlementAnalysis,
   SettlementRecord,
@@ -59,62 +63,72 @@ function greedySettleNodes(
 }
 
 /**
- * Exact Subset-Sum Partition DP over bitmasks for up to 15 non-zero balances.
+ * Exact Subset-Sum Partition DP over bitmasks for up to k <= 16 non-zero balances.
  * Maximizes the count K of disjoint zero-sum subsets, guaranteeing the provable
- * global minimum of (k - K) transfers. Automatically falls back to greedy for k > 15.
+ * global minimum of (k - K) transfers. Automatically falls back to greedy for k > 16.
  */
-function exactSubsetSumDP(
+export function solveMinimalSettlements(
   nonZero: NetNode[],
   memberMap: Map<string, TripMember>
-): { transfers: TransferInstruction[]; algorithmUsed: 'exact_dp' | 'greedy' } {
+): {
+  transfers: TransferInstruction[];
+  kActiveMembers: number;
+  kSubgroups: number;
+  algorithmUsed: 'exact_dp' | 'greedy';
+} {
   const k = nonZero.length;
   if (k === 0) {
-    return { transfers: [], algorithmUsed: 'exact_dp' };
+    return {
+      transfers: [],
+      kActiveMembers: 0,
+      kSubgroups: 0,
+      algorithmUsed: 'exact_dp',
+    };
   }
-  if (k > 15) {
-    return { transfers: greedySettleNodes(nonZero, memberMap), algorithmUsed: 'greedy' };
+  if (k > 16) {
+    return {
+      transfers: greedySettleNodes(nonZero, memberMap),
+      kActiveMembers: k,
+      kSubgroups: 1,
+      algorithmUsed: 'greedy',
+    };
   }
 
-  const fullMask = (1 << k) - 1;
-  const subSum = new Int32Array(1 << k);
-  // Note: balances can exceed 32-bit int if very large (>21M INR in paise), so use Float64Array
-  // which holds exact integers up to 2^53 - 1 (Number.MAX_SAFE_INTEGER).
-  const safeSubSum = new Float64Array(1 << k);
+  const size = 1 << k;
+  const fullMask = size - 1;
+  const safeSubSum = new Float64Array(size);
 
   for (let mask = 1; mask <= fullMask; mask += 1) {
     const lsb = mask & -mask;
     const bitIdx = Math.clz32(lsb) ^ 31;
     safeSubSum[mask] = safeSubSum[mask ^ lsb] + nonZero[bitIdx].amount;
   }
-  void subSum;
 
-  // Group zero-sum masks by their lowest set bit for fast DP transitions
-  const zeroByLsb: number[][] = Array.from({ length: k }, () => []);
-  for (let mask = 1; mask <= fullMask; mask += 1) {
-    if (safeSubSum[mask] === 0) {
-      const lsb = mask & -mask;
-      const bitIdx = Math.clz32(lsb) ^ 31;
-      zeroByLsb[bitIdx].push(mask);
-    }
-  }
-
-  const dp = new Int16Array(1 << k);
-  const choice = new Int32Array(1 << k);
+  const minimalZeroByLsb: number[][] = Array.from({ length: k }, () => []);
+  const dp = new Int16Array(size);
+  const choice = new Int32Array(size);
   dp.fill(-1);
   dp[0] = 0;
 
   let opCount = 0;
-  const MAX_OPS = 2_500_000;
+  const MAX_OPS = 8_000_000;
 
   for (let mask = 1; mask <= fullMask; mask += 1) {
+    if (safeSubSum[mask] !== 0) continue;
+
     const lsb = mask & -mask;
     const bitIdx = Math.clz32(lsb) ^ 31;
-    const candidates = zeroByLsb[bitIdx];
+    const candidates = minimalZeroByLsb[bitIdx];
 
     for (let i = 0; i < candidates.length; i += 1) {
       opCount += 1;
       if (opCount > MAX_OPS) {
-        return { transfers: greedySettleNodes(nonZero, memberMap), algorithmUsed: 'greedy' };
+        return {
+          transfers: greedySettleNodes(nonZero, memberMap),
+          kActiveMembers: k,
+          kSubgroups: 1,
+          algorithmUsed: 'greedy',
+        };
       }
 
       const sub = candidates[i];
@@ -126,19 +140,36 @@ function exactSubsetSumDP(
         }
       }
     }
+
+    // No proper minimal zero-sum subset containing `lsb` divides `mask` => `mask` itself is minimal
+    if (dp[mask] === -1) {
+      dp[mask] = 1;
+      choice[mask] = mask;
+      minimalZeroByLsb[bitIdx].push(mask);
+    }
   }
 
-  if (dp[fullMask] <= 0) {
-    return { transfers: greedySettleNodes(nonZero, memberMap), algorithmUsed: 'greedy' };
+  const kSubgroups = dp[fullMask];
+  if (kSubgroups <= 0) {
+    return {
+      transfers: greedySettleNodes(nonZero, memberMap),
+      kActiveMembers: k,
+      kSubgroups: 1,
+      algorithmUsed: 'greedy',
+    };
   }
 
-  // Reconstruct disjoint minimal zero-sum subsets and settle each subset in (m - 1) transfers
   const transfers: TransferInstruction[] = [];
   let cursor = fullMask;
   while (cursor > 0) {
     const sub = choice[cursor];
     if (sub === 0) {
-      return { transfers: greedySettleNodes(nonZero, memberMap), algorithmUsed: 'greedy' };
+      return {
+        transfers: greedySettleNodes(nonZero, memberMap),
+        kActiveMembers: k,
+        kSubgroups: 1,
+        algorithmUsed: 'greedy',
+      };
     }
     const subsetNodes: NetNode[] = [];
     for (let i = 0; i < k; i += 1) {
@@ -151,65 +182,64 @@ function exactSubsetSumDP(
   }
 
   transfers.sort((a, b) => b.amountMinor - a.amountMinor || a.fromName.localeCompare(b.fromName));
-  return { transfers, algorithmUsed: 'exact_dp' };
+  return {
+    transfers,
+    kActiveMembers: k,
+    kSubgroups,
+    algorithmUsed: 'exact_dp',
+  };
 }
 
-/**
- * Computes raw pairwise debts (before simplification) from expenses + splits + paid settlements,
- * used in the UI to prove how many transfers Exact DP eliminated.
- */
-function computeRawPairwiseDebts(
-  memberMap: Map<string, TripMember>,
-  expenses: Expense[],
-  splitsByExpense: Map<string, ExpenseSplit[]>,
-  paidSettlements: SettlementRecord[]
-): TransferInstruction[] {
-  const pairDebt = new Map<string, number>();
+function detectCycleEdgeKeys(edges: Omit<BilateralDebtEdge, 'inCycle'>[]): Set<string> {
+  const adj = new Map<string, string[]>();
+  for (const e of edges) {
+    const list = adj.get(e.fromMemberId) ?? [];
+    list.push(e.toMemberId);
+    adj.set(e.fromMemberId, list);
+  }
 
-  for (const exp of expenses) {
-    const expSplits = splitsByExpense.get(exp.id) ?? [];
-    for (const split of expSplits) {
-      if (split.member_id === exp.paid_by_member_id || split.share_minor <= 0) continue;
-      const key = `${split.member_id}::${exp.paid_by_member_id}`;
-      pairDebt.set(key, (pairDebt.get(key) ?? 0) + split.share_minor);
+  const cycleEdges = new Set<string>();
+
+  // An edge (u -> v) participates in a directed cycle iff v can reach u
+  for (const e of edges) {
+    const visited = new Set<string>();
+    const stack = [e.toMemberId];
+    let reachesStart = false;
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (cur === e.fromMemberId) {
+        reachesStart = true;
+        break;
+      }
+      if (visited.has(cur)) continue;
+      visited.add(cur);
+      for (const nxt of adj.get(cur) ?? []) {
+        if (!visited.has(nxt)) stack.push(nxt);
+      }
+    }
+    if (reachesStart) {
+      cycleEdges.add(`${e.fromMemberId}::${e.toMemberId}`);
     }
   }
 
-  // Apply paid settlements against direct pairwise debts
-  for (const s of paidSettlements) {
-    const key = `${s.from_member_id}::${s.to_member_id}`;
-    pairDebt.set(key, (pairDebt.get(key) ?? 0) - s.amount_minor);
-  }
-
-  const rawDebts: TransferInstruction[] = [];
-  for (const [key, amount] of pairDebt.entries()) {
-    if (amount <= 0) continue;
-    const [fromId, toId] = key.split('::');
-    const fromM = memberMap.get(fromId);
-    const toM = memberMap.get(toId);
-    rawDebts.push({
-      fromMemberId: fromId,
-      fromName: fromM?.display_name ?? 'Member',
-      toMemberId: toId,
-      toName: toM?.display_name ?? 'Member',
-      toUpiId: toM?.upi_id ?? null,
-      amountMinor: amount,
-    });
-  }
-
-  return rawDebts.sort((a, b) => b.amountMinor - a.amountMinor);
+  return cycleEdges;
 }
 
 /**
- * Computes deterministic live member balances and provably minimal settlement transfers.
+ * Builds both the exact Outstanding Bilateral Debt Graph (before simplification)
+ * and the Exact DP Optimal Settlement Graph (after simplification) from the same
+ * effective ledger state, verifying flow conservation (`in - out === net`).
  */
-export function computeSettlementAnalysis(
-  members: TripMember[],
+export function buildDebtSimplificationModel(
   expenses: Expense[],
   splits: ExpenseSplit[],
-  settlements: SettlementRecord[] = []
-): SettlementAnalysis {
+  adjustments: ExpenseSplitAdjustment[],
+  settlements: SettlementRecord[],
+  members: TripMember[]
+): DebtSimplificationModel {
   const memberMap = new Map(members.map((m) => [m.id, m]));
+  const effectiveByExpense = computeEffectiveSplits(splits, adjustments);
+
   const paidExpenseMap = new Map<string, number>();
   const consumedExpenseMap = new Map<string, number>();
   const settlementSentMap = new Map<string, number>();
@@ -222,24 +252,35 @@ export function computeSettlementAnalysis(
     settlementRecvMap.set(m.id, 0);
   }
 
-  let totalTripSpendMinor = 0;
+  // Ordered pair net obligation (u -> v means u owes v)
+  const canonicalPair = new Map<string, number>();
+  const addObligation = (fromId: string, toId: string, amount: number) => {
+    if (fromId === toId || amount === 0) return;
+    if (fromId < toId) {
+      const key = `${fromId}::${toId}`;
+      canonicalPair.set(key, (canonicalPair.get(key) ?? 0) + amount);
+    } else {
+      const key = `${toId}::${fromId}`;
+      canonicalPair.set(key, (canonicalPair.get(key) ?? 0) - amount);
+    }
+  };
+
   for (const exp of expenses) {
-    totalTripSpendMinor += exp.amount_minor;
     paidExpenseMap.set(
       exp.paid_by_member_id,
       (paidExpenseMap.get(exp.paid_by_member_id) ?? 0) + exp.amount_minor
     );
-  }
-
-  const splitsByExpense = new Map<string, ExpenseSplit[]>();
-  for (const s of splits) {
-    const arr = splitsByExpense.get(s.expense_id) ?? [];
-    arr.push(s);
-    splitsByExpense.set(s.expense_id, arr);
-    consumedExpenseMap.set(
-      s.member_id,
-      (consumedExpenseMap.get(s.member_id) ?? 0) + s.share_minor
-    );
+    const expMap = effectiveByExpense.get(exp.id);
+    if (!expMap) continue;
+    for (const detail of expMap.values()) {
+      consumedExpenseMap.set(
+        detail.memberId,
+        (consumedExpenseMap.get(detail.memberId) ?? 0) + detail.effectiveMinor
+      );
+      if (detail.effectiveMinor > 0 && detail.memberId !== exp.paid_by_member_id) {
+        addObligation(detail.memberId, exp.paid_by_member_id, detail.effectiveMinor);
+      }
+    }
   }
 
   const paidSettlements = settlements.filter((s) => s.status === 'paid');
@@ -252,6 +293,8 @@ export function computeSettlementAnalysis(
       s.to_member_id,
       (settlementRecvMap.get(s.to_member_id) ?? 0) + s.amount_minor
     );
+    // Settling reduces obligation from -> to
+    addObligation(s.from_member_id, s.to_member_id, -s.amount_minor);
   }
 
   const balances: MemberBalance[] = members.map((m) => {
@@ -269,23 +312,107 @@ export function computeSettlementAnalysis(
       consumedMinor,
       expensePaidMinor: expPaid,
       expenseConsumedMinor: expConsumed,
+      settlementsSentMinor: sent,
+      settlementsReceivedMinor: recv,
       netMinor: paidMinor - consumedMinor,
     };
   });
+
+  // Emit strictly positive directed edges
+  const rawEdges: Omit<BilateralDebtEdge, 'inCycle'>[] = [];
+  for (const [key, val] of canonicalPair.entries()) {
+    if (val === 0) continue;
+    const [a, b] = key.split('::');
+    const fromId = val > 0 ? a : b;
+    const toId = val > 0 ? b : a;
+    const amountMinor = Math.abs(val);
+    rawEdges.push({
+      fromMemberId: fromId,
+      fromName: memberMap.get(fromId)?.display_name ?? 'Member',
+      toMemberId: toId,
+      toName: memberMap.get(toId)?.display_name ?? 'Member',
+      amountMinor,
+    });
+  }
+
+  const cycleKeys = detectCycleEdgeKeys(rawEdges);
+  const bilateralEdges: BilateralDebtEdge[] = rawEdges
+    .map((e) => ({
+      ...e,
+      inCycle: cycleKeys.has(`${e.fromMemberId}::${e.toMemberId}`),
+    }))
+    .sort((a, b) => b.amountMinor - a.amountMinor || a.fromName.localeCompare(b.fromName));
+
+  // Verify bilateral conservation invariant: sum(incoming) - sum(outgoing) === net[m]
+  for (const b of balances) {
+    let flow = 0;
+    for (const e of bilateralEdges) {
+      if (e.toMemberId === b.memberId) flow += e.amountMinor;
+      if (e.fromMemberId === b.memberId) flow -= e.amountMinor;
+    }
+    if (flow !== b.netMinor) {
+      throw new Error(
+        `Bilateral conservation invariant violated for ${b.displayName}: flow=${flow}, net=${b.netMinor}`
+      );
+    }
+  }
 
   const nonZeroNodes: NetNode[] = balances
     .filter((b) => b.netMinor !== 0)
     .map((b) => ({ memberId: b.memberId, amount: b.netMinor }));
 
-  const { transfers, algorithmUsed } = exactSubsetSumDP(nonZeroNodes, memberMap);
-  const rawDebts = computeRawPairwiseDebts(memberMap, expenses, splitsByExpense, paidSettlements);
+  const solved = solveMinimalSettlements(nonZeroNodes, memberMap);
 
   return {
     balances,
-    transfers,
+    bilateralEdges,
+    cycleEdgeKeys: [...cycleKeys],
+    transfers: solved.transfers,
+    kActiveMembers: solved.kActiveMembers,
+    kSubgroups: solved.kSubgroups,
+    algorithmUsed: solved.algorithmUsed,
+  };
+}
+
+/**
+ * Computes deterministic live member balances and provably minimal settlement transfers.
+ */
+export function computeSettlementAnalysis(
+  members: TripMember[],
+  expenses: Expense[],
+  splits: ExpenseSplit[],
+  settlements: SettlementRecord[] = [],
+  adjustments: ExpenseSplitAdjustment[] = []
+): SettlementAnalysis {
+  const memberMap = new Map(members.map((m) => [m.id, m]));
+  const model = buildDebtSimplificationModel(
+    expenses,
+    splits,
+    adjustments,
+    settlements,
+    members
+  );
+
+  const totalTripSpendMinor = expenses.reduce((sum, e) => sum + e.amount_minor, 0);
+  const rawDebts: TransferInstruction[] = model.bilateralEdges.map((e) => ({
+    fromMemberId: e.fromMemberId,
+    fromName: e.fromName,
+    toMemberId: e.toMemberId,
+    toName: e.toName,
+    toUpiId: memberMap.get(e.toMemberId)?.upi_id ?? null,
+    amountMinor: e.amountMinor,
+  }));
+
+  return {
+    balances: model.balances,
+    transfers: model.transfers,
+    bilateralEdges: model.bilateralEdges,
+    cycleEdgeKeys: model.cycleEdgeKeys,
     rawDebtCount: rawDebts.length,
     rawDebts,
-    algorithmUsed,
+    kActiveMembers: model.kActiveMembers,
+    kSubgroups: model.kSubgroups,
+    algorithmUsed: model.algorithmUsed,
     totalTripSpendMinor,
   };
 }

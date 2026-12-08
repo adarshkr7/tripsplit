@@ -167,6 +167,16 @@ describe('P1: Independent Property-Based Financial Verification (2,500+ random t
 
       const analysis = computeSettlementAnalysis(members, expenses, splits, settlements);
 
+      // 0. Bilateral graph flow conservation: sum(incoming) - sum(outgoing) === net[m]
+      for (const b of analysis.balances) {
+        let bilateralFlow = 0;
+        for (const edge of analysis.bilateralEdges) {
+          if (edge.toMemberId === b.memberId) bilateralFlow += edge.amountMinor;
+          if (edge.fromMemberId === b.memberId) bilateralFlow -= edge.amountMinor;
+        }
+        expect(bilateralFlow).toBe(b.netMinor);
+      }
+
       // 1. Conservation of money & integer precision
       let totalPaid = 0;
       let totalConsumed = 0;

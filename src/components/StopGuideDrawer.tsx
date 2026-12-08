@@ -3,13 +3,15 @@
 import { MapPin, Sparkles, Utensils, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { StopGuideData } from '@/lib/ai/staticGuides';
+import { getAuthHeaders } from '@/lib/supabase/client';
 
 interface StopGuideDrawerProps {
   cityName: string | null;
+  tripId?: string;
   onClose: () => void;
 }
 
-export function StopGuideDrawer({ cityName, onClose }: StopGuideDrawerProps) {
+export function StopGuideDrawer({ cityName, tripId, onClose }: StopGuideDrawerProps) {
   const [loadedState, setLoadedState] = useState<{
     cityName: string;
     guide: StopGuideData;
@@ -19,21 +21,27 @@ export function StopGuideDrawer({ cityName, onClose }: StopGuideDrawerProps) {
     if (!cityName) return;
     let cancelled = false;
 
-    fetch('/api/ai/stop-guide', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cityName }),
-    })
-      .then((res) => res.json())
-      .then((data: StopGuideData) => {
-        if (!cancelled) setLoadedState({ cityName, guide: data });
-      })
-      .catch(() => {});
+    (async () => {
+      try {
+        const authHeaders = await getAuthHeaders();
+        const res = await fetch('/api/ai/stop-guide', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify({ cityName, tripId }),
+        });
+        const data = (await res.json()) as StopGuideData;
+        if (!cancelled && data?.placesToVisit) {
+          setLoadedState({ cityName, guide: data });
+        }
+      } catch {
+        // Ignore transient fetch errors
+      }
+    })();
 
     return () => {
       cancelled = true;
     };
-  }, [cityName]);
+  }, [cityName, tripId]);
 
   if (!cityName) return null;
 

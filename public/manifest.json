@@ -1,0 +1,16 @@
+{
+  "name": "TripSplit — Group Trip Planner & Smart Settlement",
+  "short_name": "TripSplit",
+  "description": "Collaborative multi-stop group trip planner with temporal expense tracking and Exact DP settlement.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "/globe.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

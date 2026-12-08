@@ -121,6 +121,7 @@ export function UpiSettlementDrawer({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close UPI drawer"
             className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100"
           >
             <X className="h-5 w-5" />

@@ -13,7 +13,10 @@ import type {
 import { createClient, ensureAnonymousSession } from '@/lib/supabase/client';
 import type {
   Expense,
+  ExpenseComment,
   ExpenseSplit,
+  ExpenseSplitAdjustment,
+  ReconciliationEvent,
   RouteLeg,
   RouteStop,
   SettlementRecord,
@@ -65,10 +68,14 @@ export function useTripData(tripId: string) {
   const [legs, setLegs] = useState<RouteLeg[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [splits, setSplits] = useState<ExpenseSplit[]>([]);
+  const [adjustments, setAdjustments] = useState<ExpenseSplitAdjustment[]>([]);
+  const [reconciliationEvents, setReconciliationEvents] = useState<ReconciliationEvent[]>([]);
+  const [comments, setComments] = useState<ExpenseComment[]>([]);
   const [settlements, setSettlements] = useState<SettlementRecord[]>([]);
   const [activities, setActivities] = useState<TripActivity[]>([]);
   const [onlineMemberNames, setOnlineMemberNames] = useState<string[]>([]);
   const [demoPersonaId, setDemoPersonaId] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState(false);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -92,6 +99,9 @@ export function useTripData(tripId: string) {
         expensesRes,
         settlementsRes,
         activitiesRes,
+        reconRes,
+        adjRes,
+        commentsRes,
       ] = await Promise.all([
         supabase.from('trips').select('*').eq('id', tripId).single(),
         supabase.from('trip_members').select('*').eq('trip_id', tripId).order('joined_at', { ascending: true }),
@@ -100,6 +110,9 @@ export function useTripData(tripId: string) {
         supabase.from('expenses').select('*').eq('trip_id', tripId).order('expense_date', { ascending: false }).order('created_at', { ascending: false }),
         supabase.from('settlements').select('*').eq('trip_id', tripId).order('paid_at', { ascending: false }),
         supabase.from('trip_activities').select('*').eq('trip_id', tripId).order('created_at', { ascending: false }).limit(40),
+        supabase.from('reconciliation_events').select('*').eq('trip_id', tripId).order('created_at', { ascending: false }),
+        supabase.from('expense_split_adjustments').select('*').eq('trip_id', tripId).order('created_at', { ascending: true }),
+        supabase.from('expense_comments').select('*').eq('trip_id', tripId).order('created_at', { ascending: true }),
       ]);
 
       if (tripRes.error || !tripRes.data) {
@@ -128,8 +141,35 @@ export function useTripData(tripId: string) {
       setLegs((legsRes.data ?? []) as RouteLeg[]);
       setExpenses(expRows);
       setSplits(splitRows);
+      setReconciliationEvents((reconRes.data ?? []) as ReconciliationEvent[]);
+      setAdjustments((adjRes.data ?? []) as ExpenseSplitAdjustment[]);
+      setComments((commentsRes.data ?? []) as ExpenseComment[]);
       setSettlements((settlementsRes.data ?? []) as SettlementRecord[]);
       setActivities((activitiesRes.data ?? []) as TripActivity[]);
+      setIsOffline(false);
+
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(
+            `tripsplit_offline_${tripId}`,
+            JSON.stringify({
+              trip: loadedTrip,
+              members: loadedMembers,
+              stops: sortStopsAscii((stopsRes.data ?? []) as RouteStop[]),
+              legs: legsRes.data ?? [],
+              expenses: expRows,
+              splits: splitRows,
+              reconciliationEvents: reconRes.data ?? [],
+              adjustments: adjRes.data ?? [],
+              comments: commentsRes.data ?? [],
+              settlements: settlementsRes.data ?? [],
+              activities: activitiesRes.data ?? [],
+            })
+          );
+        } catch {
+          // Ignore quota errors
+        }
+      }
 
       if (loadedTrip.is_demo && loadedMembers.length > 0) {
         const saved =
@@ -149,6 +189,31 @@ export function useTripData(tripId: string) {
 
       setError(null);
     } catch (err) {
+      // Offline fallback: restore last cached snapshot if available
+      if (typeof window !== 'undefined') {
+        try {
+          const cachedRaw = window.localStorage.getItem(`tripsplit_offline_${tripId}`);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw);
+            setTrip(cached.trip);
+            setMembers(cached.members ?? []);
+            setStops(sortStopsAscii(cached.stops ?? []));
+            setLegs(cached.legs ?? []);
+            setExpenses(cached.expenses ?? []);
+            setSplits(cached.splits ?? []);
+            setReconciliationEvents(cached.reconciliationEvents ?? []);
+            setAdjustments(cached.adjustments ?? []);
+            setComments(cached.comments ?? []);
+            setSettlements(cached.settlements ?? []);
+            setActivities(cached.activities ?? []);
+            setIsOffline(true);
+            setError(null);
+            return;
+          }
+        } catch {
+          // Ignore malformed offline cache
+        }
+      }
       setError(err instanceof Error ? err.message : 'Failed to load trip');
     } finally {
       setLoading(false);
@@ -157,6 +222,18 @@ export function useTripData(tripId: string) {
 
   useEffect(() => {
     void Promise.resolve().then(() => fetchAll());
+    if (typeof window === 'undefined') return;
+    const onOnline = () => {
+      setIsOffline(false);
+      void fetchAll();
+    };
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
   }, [fetchAll]);
 
   const switchDemoPersona = useCallback(
@@ -228,6 +305,21 @@ export function useTripData(tripId: string) {
         { event: '*', schema: 'public', table: 'trip_activities', filter: `trip_id=eq.${tripId}` },
         () => fetchAll()
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'reconciliation_events', filter: `trip_id=eq.${tripId}` },
+        () => fetchAll()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'expense_split_adjustments', filter: `trip_id=eq.${tripId}` },
+        () => fetchAll()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'expense_comments', filter: `trip_id=eq.${tripId}` },
+        () => fetchAll()
+      )
       .on('presence', { event: 'sync' }, () => {
         const state = channel.presenceState<{ name: string }>();
         const names: string[] = [];
@@ -253,8 +345,8 @@ export function useTripData(tripId: string) {
   }, [tripId, authUserId, currentMember?.id, currentMember?.display_name, fetchAll]);
 
   const analysis = useMemo(
-    () => computeSettlementAnalysis(members, expenses, splits, settlements),
-    [members, expenses, splits, settlements]
+    () => computeSettlementAnalysis(members, expenses, splits, settlements, adjustments),
+    [members, expenses, splits, settlements, adjustments]
   );
 
   // Enrich a leg asynchronously with directions API (ORS or Haversine fallback)
@@ -746,6 +838,101 @@ export function useTripData(tripId: string) {
     [currentMember?.id, fetchAll, members, showToast, tripId]
   );
 
+  const applyMemberDateReconciliation = useCallback(
+    async (params: {
+      targetMemberId: string;
+      newJoinedAt: string;
+      newLeftAt: string | null;
+      reason: string;
+      adjustments: { expense_id: string; member_id: string; delta_minor: number }[];
+    }) => {
+      const supabase = createClient();
+      const { error: rpcErr } = await supabase.rpc('apply_member_date_reconciliation', {
+        p_trip_id: tripId,
+        p_target_member_id: params.targetMemberId,
+        p_new_joined_at: params.newJoinedAt,
+        p_new_left_at: params.newLeftAt,
+        p_reason: params.reason,
+        p_adjustments: params.adjustments,
+        p_actor_member_id: currentMember?.id ?? null,
+      });
+
+      if (rpcErr) {
+        showToast('error', rpcErr.message);
+        return false;
+      }
+      await fetchAll();
+      showToast('success', 'Dates & append-only adjustment ledger updated');
+      return true;
+    },
+    [currentMember?.id, fetchAll, showToast, tripId]
+  );
+
+  const rotateJoinCode = useCallback(async () => {
+    const supabase = createClient();
+    const { data, error: rpcErr } = await supabase.rpc('rotate_trip_join_code', {
+      p_trip_id: tripId,
+    });
+    if (rpcErr) {
+      showToast('error', rpcErr.message);
+      return null;
+    }
+    await fetchAll();
+    showToast('success', `Invite code rotated to ${data}`);
+    return data as string;
+  }, [fetchAll, showToast, tripId]);
+
+  const deleteMember = useCallback(
+    async (member: TripMember) => {
+      const supabase = createClient();
+      const { error: delErr } = await supabase.from('trip_members').delete().eq('id', member.id);
+      if (delErr) {
+        showToast('error', delErr.message);
+        return false;
+      }
+      await fetchAll();
+      showToast('info', `Removed ${member.display_name}`);
+      return true;
+    },
+    [fetchAll, showToast]
+  );
+
+  const addExpenseComment = useCallback(
+    async (expenseId: string, body: string) => {
+      if (!currentMember) {
+        showToast('error', 'Must be a trip member to comment');
+        return false;
+      }
+      const supabase = createClient();
+      const { error: insErr } = await supabase.from('expense_comments').insert({
+        trip_id: tripId,
+        expense_id: expenseId,
+        member_id: currentMember.id,
+        body: body.trim(),
+      });
+      if (insErr) {
+        showToast('error', insErr.message);
+        return false;
+      }
+      await fetchAll();
+      return true;
+    },
+    [currentMember, fetchAll, showToast, tripId]
+  );
+
+  const deleteExpenseComment = useCallback(
+    async (commentId: string) => {
+      const supabase = createClient();
+      const { error: delErr } = await supabase.from('expense_comments').delete().eq('id', commentId);
+      if (delErr) {
+        showToast('error', delErr.message);
+        return;
+      }
+      await fetchAll();
+    },
+    [fetchAll, showToast]
+  );
+
   const toggleTripStatus = useCallback(
     async (nextStatus: 'active' | 'closed') => {
       if (!trip) return;
@@ -789,11 +976,15 @@ export function useTripData(tripId: string) {
     legs,
     expenses,
     splits,
+    adjustments,
+    reconciliationEvents,
+    comments,
     settlements,
     activities,
     onlineMemberNames,
     currentMember,
     isAdmin: currentMember?.role === 'admin',
+    isOffline,
     analysis,
     switchDemoPersona,
     refresh: fetchAll,
@@ -808,6 +999,11 @@ export function useTripData(tripId: string) {
     reactivateMember,
     updateMemberUpi,
     addManualMember,
+    deleteMember,
+    applyMemberDateReconciliation,
+    rotateJoinCode,
+    addExpenseComment,
+    deleteExpenseComment,
     markSettlementPaid,
     toggleTripStatus,
   };

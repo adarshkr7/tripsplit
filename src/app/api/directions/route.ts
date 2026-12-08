@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { estimateLegMetrics } from '@/lib/finance/haversine';
+import { estimateLegMetrics, TRAVEL_MODE_CONFIG } from '@/lib/finance/haversine';
 import type { TravelMode } from '@/lib/finance/types';
 
 const ORS_PROFILES: Partial<Record<TravelMode, string>> = {
@@ -91,9 +91,13 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const transitMins = Math.max(1, Math.round(summary.duration / 60));
+    const bufferMins = TRAVEL_MODE_CONFIG[mode]?.boardingBufferMins ?? 0;
+
     return NextResponse.json({
       distanceKm: Math.round((summary.distance / 1000) * 10) / 10,
-      durationMins: Math.max(1, Math.round(summary.duration / 60)),
+      durationMins: transitMins + bufferMins,
+      boardingBufferMins: bufferMins,
       polylineGeojson: feature.geometry,
       source: 'openrouteservice',
     });

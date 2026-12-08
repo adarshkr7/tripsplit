@@ -16,6 +16,9 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Bike,
   Bus,
   Car,
@@ -29,21 +32,26 @@ import {
   Train,
   Trash2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { PlaceAutocomplete, type PlaceSelection } from '@/components/PlaceAutocomplete';
 import { RouteMap } from '@/components/RouteMap';
 import { StopGuideDrawer } from '@/components/StopGuideDrawer';
 import {
   TRAVEL_MODE_CONFIG,
+  checkRouteScheduleSanity,
   estimateLegMetrics,
   formatDurationMins,
 } from '@/lib/finance/haversine';
+import { formatMinorToCurrency } from '@/lib/finance/splitter';
 import type { TravelMode } from '@/lib/finance/types';
-import type { RouteLeg, RouteStop } from '@/types/trip';
+import type { Expense, RouteLeg, RouteStop } from '@/types/trip';
 
 interface RouteTabProps {
+  tripId?: string;
+  baseCurrency: string;
   stops: RouteStop[];
   legs: RouteLeg[];
+  expenses: Expense[];
   isClosed: boolean;
   onInsertStop: (params: {
     name: string;
@@ -58,7 +66,10 @@ interface RouteTabProps {
   onUpdateStop: (
     stop: RouteStop,
     patch: Partial<
-      Pick<RouteStop, 'name' | 'lat' | 'lng' | 'arrival_at' | 'departure_at' | 'stay_duration_mins' | 'notes'>
+      Pick<
+        RouteStop,
+        'name' | 'lat' | 'lng' | 'arrival_at' | 'departure_at' | 'stay_duration_mins' | 'notes'
+      >
     >
   ) => Promise<void>;
   onDeleteStop: (stopId: string) => Promise<void>;
@@ -92,7 +103,10 @@ interface SortableStopCardProps {
   stop: RouteStop;
   index: number;
   totalStops: number;
+  spendLabel?: string;
   isClosed: boolean;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
   onEdit: (stop: RouteStop) => void;
   onDelete: (stopId: string) => void;
   onOpenGuide: (cityName: string) => void;
@@ -102,7 +116,10 @@ function SortableStopCard({
   stop,
   index,
   totalStops,
+  spendLabel,
   isClosed,
+  onMoveUp,
+  onMoveDown,
   onEdit,
   onDelete,
   onOpenGuide,
@@ -124,21 +141,45 @@ function SortableStopCard({
     <div
       ref={setNodeRef}
       style={style}
-      className={`rounded-2xl border bg-white p-3.5 shadow-xs transition ${
-        isDragging ? 'z-30 border-indigo-400 shadow-lg ring-2 ring-indigo-100' : 'border-slate-200'
+      className={`rounded-2xl border bg-white p-3.5 shadow-xs transition dark:bg-slate-900 ${
+        isDragging
+          ? 'z-30 border-indigo-400 shadow-lg ring-2 ring-indigo-100'
+          : 'border-slate-200 dark:border-slate-800'
       }`}
     >
       <div className="flex items-start gap-2.5">
         {!isClosed && (
-          <button
-            type="button"
-            {...attributes}
-            {...listeners}
-            aria-label="Drag to reorder stop"
-            className="mt-1 cursor-grab touch-none rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing"
-          >
-            <GripVertical className="h-4 w-4" />
-          </button>
+          <div className="flex flex-col items-center gap-0.5">
+            <button
+              type="button"
+              {...attributes}
+              {...listeners}
+              aria-label={`Drag to reorder ${stop.name}`}
+              className="cursor-grab touch-none rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing dark:hover:bg-slate-800"
+            >
+              <GripVertical className="h-4 w-4" />
+            </button>
+            <div className="flex gap-0.5">
+              <button
+                type="button"
+                disabled={index === 0}
+                onClick={onMoveUp}
+                aria-label={`Move ${stop.name} up`}
+                className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-25 dark:hover:bg-slate-800"
+              >
+                <ArrowUp className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                disabled={index === totalStops - 1}
+                onClick={onMoveDown}
+                aria-label={`Move ${stop.name} down`}
+                className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-25 dark:hover:bg-slate-800"
+              >
+                <ArrowDown className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
         )}
 
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
@@ -147,14 +188,21 @@ function SortableStopCard({
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-bold text-slate-900 sm:text-base">{stop.name}</h3>
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 sm:text-base">
+              {stop.name}
+            </h3>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300">
               {roleBadge}
             </span>
             {stop.stay_duration_mins != null && stop.stay_duration_mins > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
                 <Clock className="h-3 w-3" />
                 Stay {formatDurationMins(stop.stay_duration_mins)}
+              </span>
+            )}
+            {spendLabel && (
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                Spend: {spendLabel}
               </span>
             )}
           </div>
@@ -168,14 +216,16 @@ function SortableStopCard({
           )}
 
           {stop.notes && (
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">{stop.notes}</p>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              {stop.notes}
+            </p>
           )}
 
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => onOpenGuide(stop.name)}
-              className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100"
+              className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-300"
             >
               <Sparkles className="h-3 w-3" />
               Places & Food
@@ -186,7 +236,7 @@ function SortableStopCard({
                 <button
                   type="button"
                   onClick={() => onEdit(stop)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
                 >
                   <Edit3 className="h-3 w-3" />
                   Edit
@@ -195,7 +245,7 @@ function SortableStopCard({
                   <button
                     type="button"
                     onClick={() => onDelete(stop.id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50"
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50 dark:border-rose-900"
                   >
                     <Trash2 className="h-3 w-3" />
                     Remove
@@ -211,8 +261,11 @@ function SortableStopCard({
 }
 
 export function RouteTab({
+  tripId,
+  baseCurrency,
   stops,
   legs,
+  expenses,
   isClosed,
   onInsertStop,
   onUpdateStop,
@@ -241,6 +294,21 @@ export function RouteTab({
     useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } })
   );
 
+  const spendByStop = useMemo(() => {
+    const sums = new Map<string, number>();
+    for (const e of expenses) {
+      if (!e.stop_id) continue;
+      sums.set(e.stop_id, (sums.get(e.stop_id) ?? 0) + e.amount_minor);
+    }
+    const labels: Record<string, string> = {};
+    for (const [id, minor] of sums.entries()) {
+      labels[id] = formatMinorToCurrency(minor, baseCurrency);
+    }
+    return labels;
+  }, [expenses, baseCurrency]);
+
+  const scheduleWarnings = useMemo(() => checkRouteScheduleSanity(stops, legs), [stops, legs]);
+
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
@@ -255,7 +323,9 @@ export function RouteTab({
     setEditingStop(stop);
     setEditPlace({ name: stop.name, lat: stop.lat, lng: stop.lng });
     setEditStayHours(
-      stop.stay_duration_mins != null ? String(Math.round((stop.stay_duration_mins / 60) * 10) / 10) : ''
+      stop.stay_duration_mins != null
+        ? String(Math.round((stop.stay_duration_mins / 60) * 10) / 10)
+        : ''
     );
     setEditArrival(stop.arrival_at ? stop.arrival_at.slice(0, 16) : '');
     setEditDeparture(stop.departure_at ? stop.departure_at.slice(0, 16) : '');
@@ -301,7 +371,6 @@ export function RouteTab({
     setEditingStop(null);
   }
 
-  // Compute total estimated distance & travel time
   let totalKm = 0;
   let totalTravelMins = 0;
   for (let i = 0; i < stops.length - 1; i += 1) {
@@ -319,25 +388,40 @@ export function RouteTab({
       <RouteMap
         stops={stops}
         legs={legs}
+        spendByStop={spendByStop}
         onSelectStop={(id) => {
           const s = stops.find((item) => item.id === id);
           if (s) setGuideCity(s.name);
         }}
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-xs">
-        <div className="flex flex-wrap items-center gap-3 text-slate-700">
+      {scheduleWarnings.length > 0 && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          <p className="flex items-center gap-1.5 font-bold">
+            <AlertTriangle className="h-4 w-4 text-amber-600" />
+            Schedule Sanity Check ({scheduleWarnings.length})
+          </p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[11px]">
+            {scheduleWarnings.map((w, idx) => (
+              <li key={`${w.targetId}-${idx}`}>{w.message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center gap-3 text-slate-700 dark:text-slate-300">
           <span>
-            <strong className="text-slate-900">{stops.length}</strong> stops
+            <strong className="text-slate-900 dark:text-white">{stops.length}</strong> stops
           </span>
           <span>•</span>
           <span>
-            Est. Distance: <strong className="text-slate-900">{Math.round(totalKm)} km</strong>
+            Est. Distance: <strong className="text-slate-900 dark:text-white">{Math.round(totalKm)} km</strong>
           </span>
           <span>•</span>
           <span>
-            Transit Time:{' '}
-            <strong className="text-slate-900">{formatDurationMins(totalTravelMins)}</strong>
+            Total Transit (incl. buffers):{' '}
+            <strong className="text-slate-900 dark:text-white">{formatDurationMins(totalTravelMins)}</strong>
           </span>
         </div>
 
@@ -363,9 +447,10 @@ export function RouteTab({
                   null
                 : null;
               const currentMode: TravelMode = leg?.travel_mode ?? 'car';
+              const modeCfg = TRAVEL_MODE_CONFIG[currentMode];
               const est = nextStop
                 ? estimateLegMetrics(stop, nextStop, currentMode)
-                : { distanceKm: null, durationMins: null };
+                : { distanceKm: null, durationMins: null, boardingBufferMins: 0 };
               const dist = leg?.distance_km ?? est.distanceKm;
               const dur = leg?.duration_mins ?? est.durationMins;
 
@@ -375,18 +460,21 @@ export function RouteTab({
                     stop={stop}
                     index={idx}
                     totalStops={stops.length}
+                    spendLabel={spendByStop[stop.id]}
                     isClosed={isClosed}
+                    onMoveUp={() => onReorderStops(idx, Math.max(0, idx - 1))}
+                    onMoveDown={() => onReorderStops(idx, Math.min(stops.length - 1, idx + 1))}
                     onEdit={openEditModal}
                     onDelete={onDeleteStop}
                     onOpenGuide={setGuideCity}
                   />
 
                   {nextStop && (
-                    <div className="relative ml-6 flex flex-wrap items-center justify-between gap-2 border-l-2 border-dashed border-indigo-200 py-2.5 pl-5">
+                    <div className="relative ml-6 flex flex-wrap items-center justify-between gap-2 border-l-2 border-dashed border-indigo-200 py-2.5 pl-5 dark:border-indigo-800">
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-white"
-                          style={{ backgroundColor: TRAVEL_MODE_CONFIG[currentMode].color }}
+                          style={{ backgroundColor: modeCfg.color }}
                         >
                           <ModeIcon mode={currentMode} />
                           <select
@@ -407,8 +495,20 @@ export function RouteTab({
                         </span>
 
                         {dist != null && (
-                          <span className="text-xs font-medium text-slate-600">
+                          <span
+                            title={
+                              modeCfg.boardingBufferMins > 0
+                                ? `Includes +${modeCfg.boardingBufferMins}m ${modeCfg.label} boarding/check-in buffer`
+                                : undefined
+                            }
+                            className="text-xs font-medium text-slate-600 dark:text-slate-400"
+                          >
                             {dist} km • {formatDurationMins(dur)}
+                            {modeCfg.boardingBufferMins > 0 && (
+                              <span className="ml-1 text-[10px] text-slate-400">
+                                (+{modeCfg.boardingBufferMins}m buffer)
+                              </span>
+                            )}
                           </span>
                         )}
                       </div>
@@ -417,7 +517,7 @@ export function RouteTab({
                         <button
                           type="button"
                           onClick={() => setInsertModalAfterIdx(idx)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-dashed border-indigo-300 bg-indigo-50/60 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                          className="inline-flex items-center gap-1 rounded-lg border border-dashed border-indigo-300 bg-indigo-50/60 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300"
                         >
                           <Plus className="h-3 w-3" />
                           Insert stop here
@@ -435,8 +535,8 @@ export function RouteTab({
       {/* Insert Stop Modal */}
       {insertModalAfterIdx !== null && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-xs sm:items-center sm:p-4">
-          <div className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
-            <h3 className="text-base font-bold text-slate-900">
+          <div className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl dark:bg-slate-900 sm:rounded-3xl">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
               {insertModalAfterIdx < stops.length - 1
                 ? `Insert Stop Between ${stops[insertModalAfterIdx]?.name} & ${
                     stops[insertModalAfterIdx + 1]?.name
@@ -446,7 +546,9 @@ export function RouteTab({
 
             <form onSubmit={submitInsertStop} className="mt-4 space-y-3.5">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Stop Name</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Stop Name
+                </label>
                 <PlaceAutocomplete
                   required
                   value={newPlace.name}
@@ -457,13 +559,13 @@ export function RouteTab({
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Arrival Travel Mode
                   </label>
                   <select
                     value={newModePrev}
                     onChange={(e) => setNewModePrev(e.target.value as TravelMode)}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-800"
                   >
                     {Object.entries(TRAVEL_MODE_CONFIG).map(([m, cfg]) => (
                       <option key={m} value={m}>
@@ -475,13 +577,13 @@ export function RouteTab({
 
                 {insertModalAfterIdx < stops.length - 1 && (
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                       Next Leg Mode
                     </label>
                     <select
                       value={newModeNext}
                       onChange={(e) => setNewModeNext(e.target.value as TravelMode)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none"
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-800"
                     >
                       {Object.entries(TRAVEL_MODE_CONFIG).map(([m, cfg]) => (
                         <option key={m} value={m}>
@@ -494,7 +596,7 @@ export function RouteTab({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Planned Stay (hours)
                 </label>
                 <input
@@ -503,18 +605,20 @@ export function RouteTab({
                   step="0.5"
                   value={newStayHours}
                   onChange={(e) => setNewStayHours(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Notes</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Notes
+                </label>
                 <textarea
                   rows={2}
                   value={newNotes}
                   onChange={(e) => setNewNotes(e.target.value)}
                   placeholder="Things to see, pickup spot..."
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
 
@@ -522,7 +626,7 @@ export function RouteTab({
                 <button
                   type="button"
                   onClick={() => setInsertModalAfterIdx(null)}
-                  className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-semibold text-slate-700"
+                  className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
                 >
                   Cancel
                 </button>
@@ -542,11 +646,15 @@ export function RouteTab({
       {/* Edit Stop Modal */}
       {editingStop && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-xs sm:items-center sm:p-4">
-          <div className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
-            <h3 className="text-base font-bold text-slate-900">Edit Stop Details</h3>
+          <div className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl dark:bg-slate-900 sm:rounded-3xl">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              Edit Stop Details
+            </h3>
             <form onSubmit={submitEditStop} className="mt-4 space-y-3.5">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Stop Name</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Stop Name
+                </label>
                 <PlaceAutocomplete
                   required
                   value={editPlace.name}
@@ -556,31 +664,31 @@ export function RouteTab({
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Arrival Date/Time
                   </label>
                   <input
                     type="datetime-local"
                     value={editArrival}
                     onChange={(e) => setEditArrival(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs outline-none"
+                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Departure Date/Time
                   </label>
                   <input
                     type="datetime-local"
                     value={editDeparture}
                     onChange={(e) => setEditDeparture(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs outline-none"
+                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Stay Duration (hours)
                 </label>
                 <input
@@ -589,17 +697,19 @@ export function RouteTab({
                   step="0.5"
                   value={editStayHours}
                   onChange={(e) => setEditStayHours(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Notes</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Notes
+                </label>
                 <textarea
                   rows={3}
                   value={editNotes}
                   onChange={(e) => setEditNotes(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
 
@@ -607,7 +717,7 @@ export function RouteTab({
                 <button
                   type="button"
                   onClick={() => setEditingStop(null)}
-                  className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-semibold text-slate-700"
+                  className="flex-1 rounded-xl border border-slate-200 py-2.5 text-sm font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-300"
                 >
                   Cancel
                 </button>
@@ -624,7 +734,7 @@ export function RouteTab({
         </div>
       )}
 
-      <StopGuideDrawer cityName={guideCity} onClose={() => setGuideCity(null)} />
+      <StopGuideDrawer cityName={guideCity} tripId={tripId} onClose={() => setGuideCity(null)} />
     </div>
   );
 }

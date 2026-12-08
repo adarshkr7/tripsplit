@@ -76,6 +76,38 @@ export interface ExpenseSplit {
   override_reason: OverrideReason | null;
 }
 
+export interface ReconciliationEvent {
+  id: string;
+  trip_id: string;
+  admin_member_id: string | null;
+  target_member_id: string;
+  old_joined_at: string;
+  new_joined_at: string;
+  old_left_at: string | null;
+  new_left_at: string | null;
+  reason: string;
+  created_at: string;
+}
+
+export interface ExpenseSplitAdjustment {
+  id: string;
+  reconciliation_event_id: string;
+  trip_id: string;
+  expense_id: string;
+  member_id: string;
+  delta_minor: number;
+  created_at: string;
+}
+
+export interface ExpenseComment {
+  id: string;
+  trip_id: string;
+  expense_id: string;
+  member_id: string;
+  body: string;
+  created_at: string;
+}
+
 export interface SettlementRecord {
   id: string;
   trip_id: string;
@@ -93,9 +125,11 @@ export interface MemberBalance {
   displayName: string;
   upiId: string | null;
   paidMinor: number; // expenses paid + settlements sent
-  consumedMinor: number; // expense splits owed + settlements received
-  expensePaidMinor: number; // pure expenses paid (for Paid vs Consumed chart)
-  expenseConsumedMinor: number; // pure expense consumption (for Paid vs Consumed chart)
+  consumedMinor: number; // effective expense splits owed + settlements received
+  expensePaidMinor: number; // pure expenses paid
+  expenseConsumedMinor: number; // pure effective expense consumption
+  settlementsSentMinor: number;
+  settlementsReceivedMinor: number;
   netMinor: number; // > 0 means owed money, < 0 means owes money
 }
 
@@ -108,11 +142,34 @@ export interface TransferInstruction {
   amountMinor: number;
 }
 
+export interface BilateralDebtEdge {
+  fromMemberId: string;
+  fromName: string;
+  toMemberId: string;
+  toName: string;
+  amountMinor: number;
+  inCycle: boolean;
+}
+
+export interface DebtSimplificationModel {
+  balances: MemberBalance[];
+  bilateralEdges: BilateralDebtEdge[];
+  cycleEdgeKeys: string[];
+  transfers: TransferInstruction[];
+  kActiveMembers: number;
+  kSubgroups: number;
+  algorithmUsed: 'exact_dp' | 'greedy';
+}
+
 export interface SettlementAnalysis {
   balances: MemberBalance[];
   transfers: TransferInstruction[];
+  bilateralEdges: BilateralDebtEdge[];
+  cycleEdgeKeys: string[];
   rawDebtCount: number;
   rawDebts: TransferInstruction[];
+  kActiveMembers: number;
+  kSubgroups: number;
   algorithmUsed: 'exact_dp' | 'greedy';
   totalTripSpendMinor: number;
 }
