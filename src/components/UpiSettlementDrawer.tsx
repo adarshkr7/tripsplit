@@ -114,8 +114,12 @@ export function UpiSettlementDrawer({
     >
       <div
         ref={dialogRef}
-        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-[28px] border border-white/10 bg-[#222225] p-5 text-white sm:rounded-[28px] sm:p-6"
+        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-white/10 bg-[#222225] p-5 pb-0 text-white sm:rounded-[28px] sm:p-6 sm:pb-6"
       >
+        <div
+          className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-white/20 sm:hidden"
+          aria-hidden="true"
+        />
         <div className="flex items-start justify-between gap-2">
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#BCEBF3] px-3 py-0.5 font-mono-tech text-[10px] font-bold uppercase text-[#141416]">
@@ -144,7 +148,7 @@ export function UpiSettlementDrawer({
           <div className="mt-4 space-y-3 rounded-[24px] bg-[#2C2C30] p-4">
             {qrDataUrl && (
               <div className="flex flex-col items-center">
-                <div className="rounded-[24px] bg-white p-3">
+                <div className="rounded-2xl bg-white p-4">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={qrDataUrl}
@@ -164,7 +168,7 @@ export function UpiSettlementDrawer({
                   {upiUri && (
                     <a
                       href={upiUri}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[#7B7FF6] px-3.5 py-1.5 font-display text-[11px] font-bold uppercase text-white transition hover:opacity-90"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#7B7FF6] px-3.5 py-1.5 font-display text-[11px] font-bold uppercase text-[#141416] transition hover:opacity-90"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                       Open UPI App
@@ -263,14 +267,16 @@ export function UpiSettlementDrawer({
             className="w-full rounded-full border border-white/10 bg-[#2C2C30] px-4 py-2.5 font-mono-tech text-xs text-white placeholder:text-[#9B9BA3] outline-none focus:border-[#BCEBF3]"
           />
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#FA6754] py-3.5 font-display text-sm font-bold uppercase tracking-wide text-[#141416] transition hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#BCEBF3]"
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            {submitting ? 'Recording...' : 'Mark as Settled'}
-          </button>
+          <div className="sticky bottom-0 -mx-5 border-t border-white/10 bg-[#222225]/95 px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0">
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full bg-[#FA6754] py-3.5 font-display text-sm font-bold uppercase tracking-wide text-[#141416] transition hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#BCEBF3]"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {submitting ? 'Recording...' : 'Mark as Settled'}
+            </button>
+          </div>
         </form>
       </div>
     </div>

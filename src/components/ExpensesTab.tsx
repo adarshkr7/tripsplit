@@ -40,7 +40,9 @@ export interface ExternalExpensePrefill {
   title?: string;
   amount?: string;
   category?: Expense['category'];
+  payerId?: string | null;
   payerHint?: string | null;
+  notice?: string | null;
   openScanner?: boolean;
 }
 
@@ -58,7 +60,14 @@ interface ExpensesTabProps {
   totalTripSpendMinor: number;
   isAdmin: boolean;
   currentMemberId: string;
-  onSaveExpense: (payload: SaveExpensePayload) => Promise<boolean>;
+  onSaveExpense: (
+    payload: SaveExpensePayload
+  ) => Promise<{
+    ok: boolean;
+    conflict: boolean;
+    expenseId?: string;
+    latest?: Record<string, unknown> | null;
+  }>;
   onDeleteExpense: (expense: Expense) => Promise<void>;
   onAddComment: (expenseId: string, body: string) => Promise<boolean>;
   onDeleteComment: (commentId: string) => Promise<void>;

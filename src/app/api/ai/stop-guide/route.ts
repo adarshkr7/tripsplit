@@ -8,6 +8,7 @@ import {
   type StopGuideData,
 } from '@/lib/ai/staticGuides';
 import { guardAuthenticatedAiRoute } from '@/lib/security/apiGuard';
+import { requireJsonContentType } from '@/lib/security/requestGuards';
 
 const GuideSchema = z.object({
   city: z.string(),
@@ -25,6 +26,8 @@ const GuideSchema = z.object({
 // Candidate Gemini models resolved via getGeminiCandidateModels()
 
 export async function POST(req: NextRequest) {
+  const ctErr = requireJsonContentType(req);
+  if (ctErr) return ctErr;
   try {
     const { cityName, tripId } = (await req.json()) as {
       cityName?: string;

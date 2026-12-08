@@ -5,6 +5,8 @@ import {
   Check,
   Copy,
   Link2,
+  Mail,
+  QrCode,
   RefreshCw,
   Trash2,
   UserMinus,
@@ -12,10 +14,12 @@ import {
   X,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { QrInviteModal } from '@/components/QrInviteModal';
 import { ReconciliationPreviewModal } from '@/components/ReconciliationPreviewModal';
 import { MemberAvatar } from '@/components/ui/Primitives';
 import { useDialogA11y } from '@/hooks/useDialogA11y';
 import { getLocalIsoDate } from '@/lib/date';
+import { createClient } from '@/lib/supabase/client';
 import type {
   Expense,
   ExpenseSplit,
@@ -37,6 +41,7 @@ interface MembersModalProps {
   onMarkLeft: (member: TripMember, leftAt: string) => Promise<void>;
   onReactivate: (member: TripMember) => Promise<void>;
   onUpdateUpi: (memberId: string, upiId: string) => Promise<void>;
+  onUpdateEmail?: (memberId: string, email: string) => Promise<void>;
   onAddManualMember: (name: string, joinedAt: string, upi?: string) => Promise<boolean>;
   onDeleteMember: (member: TripMember) => Promise<boolean>;
   onRotateJoinCode: () => Promise<string | null>;
@@ -62,6 +67,7 @@ export function MembersModal({
   onMarkLeft,
   onReactivate,
   onUpdateUpi,
+  onUpdateEmail,
   onAddManualMember,
   onDeleteMember,
   onRotateJoinCode,
@@ -76,12 +82,17 @@ export function MembersModal({
   const [leaveDate, setLeaveDate] = useState(() => getLocalIsoDate());
   const [editingUpiId, setEditingUpiId] = useState<string | null>(null);
   const [upiDraft, setUpiDraft] = useState('');
+  const [editingEmailId, setEditingEmailId] = useState<string | null>(null);
+  const [emailDraft, setEmailDraft] = useState('');
+  const [qrOpen, setQrOpen] = useState(false);
+  const [linkStatus, setLinkStatus] = useState<string | null>(null);
 
   const [reconTarget, setReconTarget] = useState<TripMember | null>(null);
   const [reconLeftOverride, setReconLeftOverride] = useState<string | null | undefined>(undefined);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const isTripOpen = trip.status === 'active';
 
-  useDialogA11y(open && !reconTarget, dialogRef, onClose);
+  useDialogA11y(open && !reconTarget && !qrOpen, dialogRef, onClose);
 
   if (!open) return null;
 
@@ -144,29 +155,39 @@ export function MembersModal({
         </div>
 
         {/* Shareable Link & Join Code */}
-        <div className="mt-4 rounded-[24px] bg-[#7B7FF6] p-4 text-white">
-          <div className="flex items-center justify-between gap-2">
+        <div className="mt-4 rounded-[24px] bg-[#7B7FF6] p-4 text-[#141416]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-display text-xs font-bold uppercase tracking-wider">
               Invite Friends via Link or Code
             </p>
-            {isAdmin && (
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                disabled={rotatingCode}
-                onClick={async () => {
-                  setRotatingCode(true);
-                  await onRotateJoinCode();
-                  setRotatingCode(false);
-                }}
-                className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 font-mono-tech text-[11px] font-bold text-[#141416] hover:bg-[#BCEBF3]"
+                onClick={() => setQrOpen(true)}
+                className="inline-flex items-center gap-1 rounded-full bg-[#BCEBF3] px-3 py-1 font-mono-tech text-[11px] font-bold text-[#141416] hover:bg-white"
               >
-                <RefreshCw className={`h-3 w-3 ${rotatingCode ? 'animate-spin' : ''}`} />
-                Rotate Code
+                <QrCode className="h-3 w-3" />
+                QR
               </button>
-            )}
+              {isAdmin && isTripOpen && (
+                <button
+                  type="button"
+                  disabled={rotatingCode}
+                  onClick={async () => {
+                    setRotatingCode(true);
+                    await onRotateJoinCode();
+                    setRotatingCode(false);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 font-mono-tech text-[11px] font-bold text-[#141416] hover:bg-[#BCEBF3]"
+                >
+                  <RefreshCw className={`h-3 w-3 ${rotatingCode ? 'animate-spin' : ''}`} />
+                  Rotate Code
+                </button>
+              )}
+            </div>
           </div>
           <div className="mt-2.5 flex items-center gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-full bg-[#161618]/35 px-3.5 py-2 font-mono-tech text-xs text-white">
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-full bg-[#161618] px-3.5 py-2 font-mono-tech text-xs text-white">
               <Link2 className="h-3.5 w-3.5 shrink-0 text-[#BCEBF3]" />
               <span className="truncate">{shareUrl}</span>
             </div>
@@ -179,8 +200,8 @@ export function MembersModal({
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
-          <p className="mt-2 font-mono-tech text-[11px] text-white/85">
-            Join Code: <strong className="text-xs text-white">{trip.join_code}</strong>
+          <p className="mt-2 font-mono-tech text-[11px] font-semibold text-[#141416]">
+            Join Code: <strong className="rounded bg-[#141416] px-2 py-0.5 text-xs text-white">{trip.join_code}</strong>
           </p>
         </div>
 
@@ -230,20 +251,35 @@ export function MembersModal({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {(isAdmin || m.id === currentMemberId) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingUpiId(m.id);
-                        setUpiDraft(m.upi_id ?? '');
-                      }}
-                      className="rounded-full bg-[#222225] px-2.5 py-1 font-mono-tech text-[11px] text-white hover:bg-white hover:text-[#141416]"
-                    >
-                      Edit UPI
-                    </button>
+                  {isTripOpen && (isAdmin || m.id === currentMemberId) && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingUpiId(m.id);
+                          setUpiDraft(m.upi_id ?? '');
+                        }}
+                        className="rounded-full bg-[#222225] px-2.5 py-1 font-mono-tech text-[11px] text-white hover:bg-white hover:text-[#141416]"
+                      >
+                        Edit UPI
+                      </button>
+                      {onUpdateEmail && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingEmailId(m.id);
+                            setEmailDraft(m.email ?? '');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full bg-[#222225] px-2.5 py-1 font-mono-tech text-[11px] text-white hover:bg-white hover:text-[#141416]"
+                        >
+                          <Mail className="h-3 w-3" />
+                          {m.email ? 'Email' : '+ Email'}
+                        </button>
+                      )}
+                    </>
                   )}
 
-                  {isAdmin && trip.status === 'active' && (
+                  {isAdmin && isTripOpen && (
                     <button
                       type="button"
                       onClick={() => openReconcile(m)}
@@ -254,7 +290,7 @@ export function MembersModal({
                     </button>
                   )}
 
-                  {trip.is_demo && isAdmin && m.role !== 'admin' && m.status === 'active' && (
+                  {trip.is_demo && isAdmin && isTripOpen && m.role !== 'admin' && m.status === 'active' && (
                     <button
                       type="button"
                       onClick={() => openReconcile(m, '2026-12-03')}
@@ -264,7 +300,7 @@ export function MembersModal({
                     </button>
                   )}
 
-                  {isAdmin && m.role !== 'admin' && (
+                  {isAdmin && isTripOpen && m.role !== 'admin' && (
                     <>
                       {m.status === 'active' ? (
                         <button
@@ -323,6 +359,28 @@ export function MembersModal({
                 </div>
               )}
 
+              {editingEmailId === m.id && onUpdateEmail && (
+                <div className="mt-2.5 flex gap-2 border-t border-white/10 pt-2.5">
+                  <input
+                    type="email"
+                    value={emailDraft}
+                    onChange={(e) => setEmailDraft(e.target.value)}
+                    placeholder="traveler@example.com"
+                    className="flex-1 rounded-full border border-white/10 bg-[#222225] px-3 py-1.5 font-mono-tech text-xs text-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onUpdateEmail(m.id, emailDraft);
+                      setEditingEmailId(null);
+                    }}
+                    className="rounded-full bg-[#BCEBF3] px-3.5 py-1.5 font-display text-xs font-bold uppercase text-[#141416]"
+                  >
+                    Save
+                  </button>
+                </div>
+              )}
+
               {leaveTargetId === m.id && (
                 <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-white/10 pt-2.5 font-mono-tech text-xs">
                   <span className="text-[#9B9BA3]">Exit Date:</span>
@@ -357,7 +415,7 @@ export function MembersModal({
         </div>
 
         {/* Admin quick-add offline/guest companion */}
-        {isAdmin && (
+        {isAdmin && isTripOpen && (
           <form
             onSubmit={handleAddMember}
             className="mt-5 rounded-[24px] border border-white/10 bg-[#161618] p-4"
@@ -398,7 +456,44 @@ export function MembersModal({
             </button>
           </form>
         )}
+
+        <div className="mt-4 border-t border-white/10 pt-3">
+          <button
+            type="button"
+            onClick={async () => {
+              setLinkStatus(null);
+              try {
+                const supabase = createClient();
+                const { error } = await supabase.auth.linkIdentity({
+                  provider: 'google',
+                  options: { redirectTo: window.location.href },
+                });
+                if (error) {
+                  setLinkStatus('Google sign-in is not enabled on this Supabase project.');
+                }
+              } catch {
+                setLinkStatus('Google account linking unavailable.');
+              }
+            }}
+            className="w-full rounded-full border border-white/15 bg-[#161618] py-2 font-mono-tech text-xs font-semibold text-[#BCEBF3] hover:bg-[#2C2C30]"
+          >
+            Link Google Account to Sync Across Devices
+          </button>
+          {linkStatus && (
+            <p className="mt-1.5 text-center font-mono-tech text-[11px] text-[#9B9BA3]">
+              {linkStatus}
+            </p>
+          )}
+        </div>
       </div>
+
+      <QrInviteModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        trip={trip}
+        isAdmin={isAdmin}
+        onRotateJoinCode={onRotateJoinCode}
+      />
 
       <ReconciliationPreviewModal
         key={reconTarget ? `${reconTarget.id}-${reconLeftOverride ?? 'default'}` : 'closed'}

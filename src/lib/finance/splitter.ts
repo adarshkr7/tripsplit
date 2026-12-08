@@ -23,6 +23,12 @@ export function parseCurrencyToMinor(value: string | number, currency = 'INR'): 
   const unsigned = negative ? raw.slice(1) : raw;
   const [wholePart, fracPart = ''] = unsigned.split('.');
   const paddedFrac = (fracPart + '0'.repeat(decimals)).slice(0, decimals);
+
+  // Zero-decimal currencies (e.g. JPY) must not silently drop fractional input.
+  if (decimals === 0 && fracPart.length > 0 && Number.parseInt(fracPart, 10) !== 0) {
+    throw new Error(`Invalid currency amount: "${value}" (${currency.toUpperCase()} has no decimal subunits)`);
+  }
+
   const minor = Number.parseInt(wholePart, 10) * 10 ** decimals + (decimals > 0 ? Number.parseInt(paddedFrac, 10) : 0);
 
   if (!Number.isSafeInteger(minor)) {

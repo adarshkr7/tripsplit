@@ -59,12 +59,12 @@ test.describe('TripSplit E2E Suite', () => {
     // Switch to Settlement & Charts tab -> Debt Graph + UPI QR Drawer + Table Toggle
     await page.getByRole('tab', { name: 'Settlement & Charts' }).first().click();
     await expect(page.getByText(/BEFORE VS\. AFTER DEBT SIMPLIFICATION/i)).toBeVisible();
-    await expect(page.getByText(/BEFORE: BILATERAL DEBTS/i)).toBeVisible();
-    await expect(page.getByText(/AFTER: EXACT DP PLAN/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: /BEFORE: BILATERAL DEBTS/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /AFTER: EXACT DP PLAN/i })).toBeVisible();
 
     // Toggle a chart to Table view for accessibility
     await page.getByRole('button', { name: /Show as Table/i }).first().click();
-    await expect(page.getByRole('button', { name: /Show Chart/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Show (?:Chart|Graph)/i }).first()).toBeVisible();
 
     // Open Triple-Mode UPI QR drawer
     await page.getByRole('button', { name: /Settle \/ QR/i }).first().click();

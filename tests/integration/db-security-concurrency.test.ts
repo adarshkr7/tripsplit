@@ -247,12 +247,15 @@ describe('P0: PostgreSQL RLS Security, Atomic RPCs, Rollback & Concurrency', () 
   }, 30000);
 
   it('Tests atomic expense rollback, mid-route stop insertion, settlements & concurrent optimistic locking', async () => {
+    const now = new Date();
+    const todayIso = now.toISOString().slice(0, 10);
+    const endIso = new Date(now.getTime() + 5 * 86_400_000).toISOString().slice(0, 10);
     const { data: tripId, error: createErr } = await adminClient.rpc('create_trip_with_setup', {
       p_name: 'Concurrency & Atomicity Trip',
       p_origin: 'Jaipur',
       p_destination: 'Pushkar',
-      p_start_date: '2026-12-01',
-      p_end_date: '2026-12-05',
+      p_start_date: todayIso,
+      p_end_date: endIso,
       p_base_currency: 'INR',
       p_creator_name: 'Aman',
       p_creator_upi: 'aman@okicici',
@@ -265,7 +268,7 @@ describe('P0: PostgreSQL RLS Security, Atomic RPCs, Rollback & Concurrency', () 
       p_join_code: tripRow.join_code,
       p_display_name: 'Riya',
       p_upi_id: 'riya@okaxis',
-      p_joined_at: '2026-12-01',
+      p_joined_at: todayIso,
     });
 
     const { data: members } = await adminClient
@@ -283,7 +286,7 @@ describe('P0: PostgreSQL RLS Security, Atomic RPCs, Rollback & Concurrency', () 
       p_stop_id: null,
       p_title: 'Invalid Sum',
       p_category: 'food',
-      p_expense_date: '2026-12-02',
+      p_expense_date: todayIso,
       p_paid_by_member_id: aman.id,
       p_split_type: 'exact',
       p_is_fixed_cost: false,
@@ -340,7 +343,7 @@ describe('P0: PostgreSQL RLS Security, Atomic RPCs, Rollback & Concurrency', () 
         p_stop_id: ajmerId,
         p_title: 'Concurrent Lunch',
         p_category: 'food',
-        p_expense_date: '2026-12-02',
+        p_expense_date: todayIso,
         p_paid_by_member_id: aman.id,
         p_split_type: 'equal',
         p_is_fixed_cost: false,
@@ -360,7 +363,7 @@ describe('P0: PostgreSQL RLS Security, Atomic RPCs, Rollback & Concurrency', () 
         p_stop_id: ajmerId,
         p_title: 'Concurrent Cab',
         p_category: 'transport',
-        p_expense_date: '2026-12-02',
+        p_expense_date: todayIso,
         p_paid_by_member_id: riya.id,
         p_split_type: 'equal',
         p_is_fixed_cost: false,
@@ -387,7 +390,7 @@ describe('P0: PostgreSQL RLS Security, Atomic RPCs, Rollback & Concurrency', () 
         p_stop_id: ajmerId,
         p_title: 'Lunch Edit A',
         p_category: 'food',
-        p_expense_date: '2026-12-02',
+        p_expense_date: todayIso,
         p_paid_by_member_id: aman.id,
         p_split_type: 'equal',
         p_is_fixed_cost: false,
@@ -407,7 +410,7 @@ describe('P0: PostgreSQL RLS Security, Atomic RPCs, Rollback & Concurrency', () 
         p_stop_id: ajmerId,
         p_title: 'Lunch Edit B',
         p_category: 'food',
-        p_expense_date: '2026-12-02',
+        p_expense_date: todayIso,
         p_paid_by_member_id: aman.id,
         p_split_type: 'equal',
         p_is_fixed_cost: false,
@@ -590,6 +593,83 @@ describe('Tier 0 DB Enhancements: Append-Only Reconciliation, Rate Limiter & Lif
       expect(r2.data?.[0]?.allowed).toBe(true);
       expect(r3.data?.[0]?.allowed).toBe(false);
       expect(r3.data?.[0]?.retry_after_seconds).toBeGreaterThan(0);
+
+      // 6. Concurrent mid-route stop inserts at the exact same gap (sort_key collision healing)
+      const { data: curStops } = await adminSb
+        .from('route_stops')
+        .select('*')
+        .eq('trip_id', tripId)
+        .order('sort_key');
+      const gapKey = generateJitteredKeyBetween(curStops![0].sort_key, curStops![1].sort_key);
+      const [insA, insB] = await Promise.all([
+        adminSb.rpc('insert_route_stop_atomic', {
+          p_trip_id: tripId,
+          p_name: 'Concurrent Stop A',
+          p_lat: 27.1,
+          p_lng: 76.1,
+          p_sort_key: gapKey,
+          p_prev_stop_id: curStops![0].id,
+          p_next_stop_id: curStops![1].id,
+        }),
+        memberSb.rpc('insert_route_stop_atomic', {
+          p_trip_id: tripId,
+          p_name: 'Concurrent Stop B',
+          p_lat: 27.2,
+          p_lng: 76.2,
+          p_sort_key: gapKey,
+          p_prev_stop_id: curStops![0].id,
+          p_next_stop_id: curStops![1].id,
+        }),
+      ]);
+      expect(insA.error).toBeNull();
+      expect(insB.error).toBeNull();
+
+      const { data: healedStops } = await adminSb
+        .from('route_stops')
+        .select('*')
+        .eq('trip_id', tripId)
+        .order('sort_key');
+      expect(healedStops).toHaveLength(4);
+      const uniqueKeys = new Set(healedStops!.map((s) => s.sort_key));
+      expect(uniqueKeys.size).toBe(4);
+
+      const thirdKey = generateJitteredKeyBetween(healedStops![1].sort_key, healedStops![2].sort_key);
+      const thirdIns = await adminSb.rpc('insert_route_stop_atomic', {
+        p_trip_id: tripId,
+        p_name: 'Third Mid Stop',
+        p_lat: 27.15,
+        p_lng: 76.15,
+        p_sort_key: thirdKey,
+        p_prev_stop_id: healedStops![1].id,
+        p_next_stop_id: healedStops![2].id,
+      });
+      expect(thirdIns.error).toBeNull();
+
+      // 7. Concurrent placeholder claim race: exactly 1 succeeds, 1 fails
+      const { client: claimerA } = await createAuthedAnonClient();
+      const { client: claimerB } = await createAuthedAnonClient();
+      const { data: phCreated } = await adminSb.rpc('add_placeholder_member', {
+        p_trip_id: tripId,
+        p_display_name: 'RaceGuest',
+        p_joined_at: '2026-12-01',
+      });
+      const phId = (phCreated as { placeholder_id?: string })?.placeholder_id;
+      expect(phId).toBeTruthy();
+
+      const [claimResA, claimResB] = await Promise.all([
+        claimerA.rpc('claim_placeholder_member', {
+          p_join_code: tripRow.join_code,
+          p_member_id: phId,
+        }),
+        claimerB.rpc('claim_placeholder_member', {
+          p_join_code: tripRow.join_code,
+          p_member_id: phId,
+        }),
+      ]);
+      const claimWinners = [claimResA, claimResB].filter((r) => !r.error);
+      const claimLosers = [claimResA, claimResB].filter((r) => Boolean(r.error));
+      expect(claimWinners).toHaveLength(1);
+      expect(claimLosers).toHaveLength(1);
     } finally {
       await adminSb.from('trips').delete().eq('id', tripId);
     }

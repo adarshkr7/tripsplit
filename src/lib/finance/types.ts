@@ -19,7 +19,9 @@ export interface TripMember {
   display_name: string;
   role: 'admin' | 'member';
   upi_id: string | null;
+  email?: string | null;
   joined_at: string; // YYYY-MM-DD
+  joined_at_ts?: string | null;
   left_at: string | null; // YYYY-MM-DD
   status: 'active' | 'left';
 }
@@ -64,6 +66,7 @@ export interface Expense {
   original_currency: string;
   original_amount_minor: number;
   fx_rate: number;
+  fx_rate_micros?: number;
   version: number;
   created_at?: string;
 }

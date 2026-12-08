@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getGeminiCandidateModels } from '@/lib/ai/gemini';
 import { guardAuthenticatedAiRoute } from '@/lib/security/apiGuard';
+import { requireJsonContentType } from '@/lib/security/requestGuards';
 
 const RecapInputSchema = z.object({
   tripId: z.string().min(1),
@@ -33,6 +34,8 @@ function buildDeterministicRecap(input: z.infer<typeof RecapInputSchema>): strin
 }
 
 export async function POST(req: NextRequest) {
+  const ctErr = requireJsonContentType(req);
+  if (ctErr) return ctErr;
   try {
     const raw = await req.json();
     const parsed = RecapInputSchema.safeParse(raw);

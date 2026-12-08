@@ -4,6 +4,7 @@ import {
   Activity,
   BarChart3,
   Bell,
+  Camera,
   Copy,
   Home,
   Map as MapIcon,
@@ -19,7 +20,9 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useRef, useState } from 'react';
+import { ActivityFeed } from '@/components/ActivityFeed';
 import { ExpensesTab, type ExternalExpensePrefill } from '@/components/ExpensesTab';
+import { QuickReceiptScanModal } from '@/components/QuickReceiptScanModal';
 import { TripSplitLogo } from '@/components/illustrations/TripSplitLogo';
 import { MembersModal } from '@/components/MembersModal';
 import { MembersTab } from '@/components/MembersTab';
@@ -28,6 +31,7 @@ import { RouteTab } from '@/components/RouteTab';
 import { MemberAvatar, PresentationFrameToggle } from '@/components/ui/Primitives';
 import { useTripData } from '@/hooks/useTripData';
 import { formatMinorToCurrency } from '@/lib/finance/splitter';
+import { createClient } from '@/lib/supabase/client';
 import type { Expense } from '@/types/trip';
 
 const AnalyticsTab = dynamic(
@@ -95,6 +99,7 @@ export default function TripWorkspacePage() {
     markMemberLeft,
     reactivateMember,
     updateMemberUpi,
+    updateMemberEmail,
     addManualMember,
     deleteMember,
     applyMemberDateReconciliation,
@@ -114,6 +119,9 @@ export default function TripWorkspacePage() {
     useState<ExternalExpensePrefill | null>(null);
   const [externalAuditMemberId, setExternalAuditMemberId] = useState<string | null>(null);
   const [personaMenuOpen, setPersonaMenuOpen] = useState(false);
+  const quickScanInputRef = useRef<HTMLInputElement>(null);
+  const [quickScanOpen, setQuickScanOpen] = useState(false);
+  const [quickScanFile, setQuickScanFile] = useState<File | null>(null);
 
   const [undoAction, setUndoAction] = useState<{ label: string; run: () => Promise<void> } | null>(
     null
@@ -290,7 +298,7 @@ export default function TripWorkspacePage() {
                 setUndoAction(null);
                 await fn();
               }}
-              className="inline-flex items-center gap-1 rounded-full bg-[#7B7FF6] px-3 py-1 font-display text-[11px] font-bold uppercase text-white"
+              className="inline-flex items-center gap-1 rounded-full bg-[#7B7FF6] px-3 py-1 font-display text-[11px] font-bold uppercase text-[#141416]"
             >
               <RotateCcw className="h-3 w-3" />
               {undoAction.label}
@@ -403,14 +411,24 @@ export default function TripWorkspacePage() {
 
               <div className="flex items-center gap-2">
                 {trip.status === 'active' && (
-                  <button
-                    type="button"
-                    onClick={() => openQuickExpense()}
-                    aria-label="Quick add expense mobile"
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#141416]"
-                  >
-                    <Plus className="h-4 w-4 stroke-[2.25]" />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => quickScanInputRef.current?.click()}
+                      aria-label="Scan Bill"
+                      className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[#BCEBF3] text-[#141416] transition hover:opacity-90"
+                    >
+                      <Camera className="h-4 w-4 stroke-[2.25]" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openQuickExpense()}
+                      aria-label="Quick add expense mobile"
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#141416]"
+                    >
+                      <Plus className="h-4 w-4 stroke-[2.25]" />
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -513,6 +531,30 @@ export default function TripWorkspacePage() {
                       >
                         Manage Group & Invites
                       </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const supabase = createClient();
+                            const { error: linkErr } = await supabase.auth.linkIdentity({
+                              provider: 'google',
+                              options: { redirectTo: window.location.href },
+                            });
+                            if (linkErr) {
+                              setToast({
+                                type: 'info',
+                                message: 'Google OAuth linking is not enabled in this Supabase project.',
+                              });
+                            }
+                          } catch {
+                            setToast({ type: 'error', message: 'Unable to link Google account.' });
+                          }
+                          setPersonaMenuOpen(false);
+                        }}
+                        className="mt-1.5 w-full rounded-full border border-white/15 bg-[#161618] py-1.5 font-mono-tech text-[11px] font-semibold text-[#BCEBF3] hover:bg-[#2C2C30]"
+                      >
+                        Link Google Account
+                      </button>
                     </div>
                   )}
                 </div>
@@ -536,6 +578,28 @@ export default function TripWorkspacePage() {
                   <Copy className="h-3.5 w-3.5 text-[#BCEBF3]" />
                   <span>{trip.join_code}</span>
                 </button>
+
+                {trip.status === 'active' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => quickScanInputRef.current?.click()}
+                      aria-label="Scan Bill"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#BCEBF3] px-3.5 py-2 font-display text-xs font-bold uppercase text-[#141416] transition hover:opacity-90"
+                    >
+                      <Camera className="h-3.5 w-3.5 shrink-0" />
+                      <span>Scan Bill</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openQuickExpense()}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#FA6754] px-3.5 py-2 font-display text-xs font-bold uppercase text-[#141416] transition hover:opacity-90"
+                    >
+                      <Plus className="h-3.5 w-3.5 shrink-0 stroke-[2.25]" />
+                      <span>Add Expense</span>
+                    </button>
+                  </>
+                )}
 
                 <button
                   type="button"
@@ -678,6 +742,9 @@ export default function TripWorkspacePage() {
                 members={members}
                 stops={stops}
                 expenses={expenses}
+                splits={splits}
+                adjustments={adjustments}
+                reconciliationEvents={reconciliationEvents}
                 settlements={settlements}
                 analysis={analysis}
                 isAdmin={isAdmin}
@@ -700,6 +767,7 @@ export default function TripWorkspacePage() {
                 onMarkLeft={markMemberLeft}
                 onReactivate={reactivateMember}
                 onUpdateUpi={updateMemberUpi}
+                onUpdateEmail={updateMemberEmail}
                 onAddManualMember={addManualMember}
                 onDeleteMember={deleteMember}
                 onRotateJoinCode={rotateJoinCode}
@@ -708,38 +776,7 @@ export default function TripWorkspacePage() {
             )}
 
             {activeTab === 'activity' && (
-              <section className="rounded-[28px] border border-white/10 bg-[#222225] p-5 text-white">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span className="inline-flex rounded-full bg-[#BCEBF3] px-3 py-0.5 font-mono-tech text-[10px] font-bold uppercase text-[#141416]">
-                      REAL-TIME AUDIT LOG
-                    </span>
-                    <h2 className="mt-2 font-display text-2xl font-bold uppercase tracking-[-0.02em]">
-                      LIVE TRIP ACTIVITY
-                    </h2>
-                    <p className="font-mono-tech text-xs text-[#9B9BA3]">
-                      Chronological ledger events across all members in real time
-                    </p>
-                  </div>
-                  <span className="rounded-full bg-[#2C2C30] px-3 py-1 font-mono-tech text-xs text-white">
-                    {activities.length} events
-                  </span>
-                </div>
-
-                <div className="mt-4 space-y-2">
-                  {activities.map((a) => (
-                    <div
-                      key={a.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-[20px] bg-[#2C2C30] px-4 py-3 text-xs"
-                    >
-                      <span className="font-mono-tech text-white">{a.summary}</span>
-                      <span className="shrink-0 font-mono-tech text-[10px] text-[#9B9BA3]">
-                        {new Date(a.created_at).toLocaleString()}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </section>
+              <ActivityFeed activities={activities} members={members} />
             )}
           </main>
         </div>
@@ -753,7 +790,7 @@ export default function TripWorkspacePage() {
       <nav
         role="tablist"
         aria-label="Mobile trip navigation"
-        className="no-print fixed bottom-3 left-3 right-3 z-40 mx-auto flex max-w-md items-center justify-around rounded-full border border-white/15 bg-[#1C1C1F] px-2 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.65)] lg:hidden"
+        className="no-print fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-3 right-3 z-40 mx-auto flex max-w-md items-center justify-around gap-1 rounded-full border border-white/15 bg-[#1C1C1F] px-2 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.65)] lg:hidden"
       >
         {NAV_ITEMS.slice(0, 5).map((item) => {
           const active = activeTab === item.id;
@@ -765,7 +802,7 @@ export default function TripWorkspacePage() {
               onClick={() => setActiveTab(item.id)}
               aria-label={item.label}
               aria-selected={active}
-              className={`inline-flex items-center justify-center gap-1 rounded-full px-3 py-2 font-display text-[11px] font-bold uppercase transition ${
+              className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full px-3 py-2 font-display text-[11px] font-bold uppercase transition ${
                 active ? 'bg-[#BCEBF3] text-[#141416]' : 'text-[#9B9BA3] hover:text-white'
               }`}
             >
@@ -774,7 +811,68 @@ export default function TripWorkspacePage() {
             </button>
           );
         })}
+        {trip.status === 'active' && (
+          <button
+            type="button"
+            onClick={() => quickScanInputRef.current?.click()}
+            aria-label="Scan Bill"
+            className="inline-flex h-11 min-h-[44px] w-11 min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[#FA6754] text-[#141416] transition hover:opacity-90"
+          >
+            <Camera className="h-4 w-4 stroke-[2.25]" />
+          </button>
+        )}
       </nav>
+
+      {/* Hidden 1-Tap Camera / Receipt Picker Input */}
+      <input
+        ref={quickScanInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        capture="environment"
+        aria-label="Capture receipt photo"
+        onChange={(e) => {
+          const pickedFile = e.target.files?.[0];
+          if (pickedFile) {
+            setQuickScanFile(pickedFile);
+            setQuickScanOpen(true);
+          }
+          e.target.value = '';
+        }}
+        className="sr-only"
+      />
+
+      <QuickReceiptScanModal
+        open={quickScanOpen}
+        initialFile={quickScanFile}
+        onClose={() => {
+          setQuickScanOpen(false);
+          setQuickScanFile(null);
+        }}
+        trip={trip}
+        members={members}
+        stops={stops}
+        isAdmin={isAdmin}
+        scannerMemberId={currentMember?.id ?? members[0]?.id ?? ''}
+        existingExpenses={expenses}
+        onSave={saveExpense}
+        onAddedWithUndo={({ expenseId, title: addedTitle }) => {
+          setActiveTab('expenses');
+          if (expenseId) {
+            registerUndo(`Undo add "${addedTitle}"`, async () => {
+              await deleteExpense({ id: expenseId, title: addedTitle } as Expense);
+            });
+          }
+        }}
+        onFallbackToManual={(prefill) => {
+          setQuickScanOpen(false);
+          setQuickScanFile(null);
+          setToast({
+            type: 'info',
+            message: prefill.notice ?? 'Opening manual expense editor.',
+          });
+          openQuickExpense(prefill);
+        }}
+      />
 
       <MembersModal
         open={membersOpen}
@@ -789,17 +887,27 @@ export default function TripWorkspacePage() {
         onMarkLeft={markMemberLeft}
         onReactivate={reactivateMember}
         onUpdateUpi={updateMemberUpi}
+        onUpdateEmail={updateMemberEmail}
         onAddManualMember={addManualMember}
         onDeleteMember={deleteMember}
         onRotateJoinCode={rotateJoinCode}
         onApplyReconciliation={applyMemberDateReconciliation}
       />
 
-      <StopGuideDrawer
-        cityName={activeStopGuideCity}
-        tripId={trip.id}
-        onClose={() => setActiveStopGuideCity(null)}
-      />
+      {(() => {
+        const matchedGuideStop = activeStopGuideCity
+          ? stops.find((s) => s.name.toLowerCase() === activeStopGuideCity.toLowerCase())
+          : null;
+        return (
+          <StopGuideDrawer
+            cityName={activeStopGuideCity}
+            lat={matchedGuideStop?.lat ?? null}
+            lng={matchedGuideStop?.lng ?? null}
+            tripId={trip.id}
+            onClose={() => setActiveStopGuideCity(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

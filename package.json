@@ -10,6 +10,7 @@
     "test": "vitest run src",
     "test:integration": "vitest run tests/integration",
     "test:e2e": "playwright test",
+    "security:check": "node scripts/security-check.mjs",
     "screenshots": "node scripts/capture-screenshots.mjs"
   },
   "dependencies": {
@@ -31,6 +32,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^24.19.4",

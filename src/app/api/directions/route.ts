@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { estimateLegMetrics, TRAVEL_MODE_CONFIG } from '@/lib/finance/haversine';
 import type { TravelMode } from '@/lib/finance/types';
+import { isValidCoordinatePair, requireJsonContentType } from '@/lib/security/requestGuards';
 
 const ORS_PROFILES: Partial<Record<TravelMode, string>> = {
   car: 'driving-car',
@@ -10,11 +11,26 @@ const ORS_PROFILES: Partial<Record<TravelMode, string>> = {
 };
 
 export async function POST(req: NextRequest) {
+  const ctErr = requireJsonContentType(req);
+  if (ctErr) return ctErr;
   try {
     const body = await req.json();
     const from = body.from as { lat: number | null; lng: number | null };
     const to = body.to as { lat: number | null; lng: number | null };
     const mode = (body.mode ?? 'car') as TravelMode;
+
+    if (
+      (from?.lat != null || from?.lng != null) &&
+      !isValidCoordinatePair(from?.lat, from?.lng)
+    ) {
+      return NextResponse.json({ error: 'Invalid origin coordinates' }, { status: 400 });
+    }
+    if (
+      (to?.lat != null || to?.lng != null) &&
+      !isValidCoordinatePair(to?.lat, to?.lng)
+    ) {
+      return NextResponse.json({ error: 'Invalid destination coordinates' }, { status: 400 });
+    }
 
     const fallback = estimateLegMetrics(from, to, mode);
     if (

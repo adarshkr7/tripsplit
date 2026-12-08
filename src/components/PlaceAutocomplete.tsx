@@ -25,6 +25,8 @@ interface PlaceAutocompleteProps {
   placeholder?: string;
   className?: string;
   required?: boolean;
+  biasLat?: number | null;
+  biasLng?: number | null;
 }
 
 export function PlaceAutocomplete({
@@ -33,6 +35,8 @@ export function PlaceAutocomplete({
   placeholder = 'Search city or stop...',
   className = '',
   required = false,
+  biasLat = null,
+  biasLng = null,
 }: PlaceAutocompleteProps) {
   const [results, setResults] = useState<PlaceSelection[]>([]);
   const [open, setOpen] = useState(false);
@@ -59,8 +63,16 @@ export function PlaceAutocomplete({
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
+        const hasBias =
+          biasLat != null &&
+          biasLng != null &&
+          Number.isFinite(biasLat) &&
+          Number.isFinite(biasLng);
+        const biasParams = hasBias
+          ? `&lat=${biasLat.toFixed(4)}&lon=${biasLng.toFixed(4)}`
+          : '';
         const res = await fetch(
-          `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&limit=5`,
+          `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&limit=5${biasParams}`,
           { signal: controller.signal }
         );
         if (!res.ok) return;
@@ -87,7 +99,7 @@ export function PlaceAutocomplete({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [value, open]);
+  }, [value, open, biasLat, biasLng]);
 
   const showDropdown = open && value.trim().length >= 2 && (results.length > 0 || loading);
 

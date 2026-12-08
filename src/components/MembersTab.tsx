@@ -5,7 +5,9 @@ import {
   Check,
   Copy,
   Link2,
+  Mail,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   Trash2,
@@ -13,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { TravelersHero } from '@/components/illustrations/TravelersHero';
+import { QrInviteModal } from '@/components/QrInviteModal';
 import { ReconciliationPreviewModal } from '@/components/ReconciliationPreviewModal';
 import {
   ActionCircleButton,
@@ -22,6 +25,7 @@ import {
 } from '@/components/ui/Primitives';
 import { formatMinorToCurrency } from '@/lib/finance/splitter';
 import type { MemberBalance } from '@/lib/finance/types';
+import { createClient } from '@/lib/supabase/client';
 import type {
   Expense,
   ExpenseSplit,
@@ -43,6 +47,7 @@ interface MembersTabProps {
   onMarkLeft: (member: TripMember, leftAt: string) => Promise<void>;
   onReactivate: (member: TripMember) => Promise<void>;
   onUpdateUpi: (memberId: string, upiId: string) => Promise<void>;
+  onUpdateEmail?: (memberId: string, email: string) => Promise<void>;
   onAddManualMember: (name: string, joinedAt: string, upi?: string) => Promise<boolean>;
   onDeleteMember: (member: TripMember) => Promise<boolean>;
   onRotateJoinCode: () => Promise<string | null>;
@@ -68,6 +73,7 @@ export function MembersTab({
   onMarkLeft,
   onReactivate,
   onUpdateUpi,
+  onUpdateEmail,
   onAddManualMember,
   onDeleteMember,
   onRotateJoinCode,
@@ -86,9 +92,14 @@ export function MembersTab({
   const [leaveDate, setLeaveDate] = useState(trip.end_date);
   const [editingUpiId, setEditingUpiId] = useState<string | null>(null);
   const [upiDraft, setUpiDraft] = useState('');
+  const [editingEmailId, setEditingEmailId] = useState<string | null>(null);
+  const [emailDraft, setEmailDraft] = useState('');
+  const [qrOpen, setQrOpen] = useState(false);
+  const [linkStatus, setLinkStatus] = useState<string | null>(null);
 
   const [reconTarget, setReconTarget] = useState<TripMember | null>(null);
   const [reconLeftOverride, setReconLeftOverride] = useState<string | null | undefined>(undefined);
+  const isTripOpen = trip.status === 'active';
 
   const shareUrl =
     typeof window !== 'undefined'
@@ -184,8 +195,8 @@ export function MembersTab({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && isTripOpen && (
               <button
                 type="button"
                 disabled={rotatingCode}
@@ -200,6 +211,14 @@ export function MembersTab({
                 Rotate
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              className="inline-flex items-center gap-1 rounded-full bg-[#BCEBF3] px-3.5 py-1.5 font-mono-tech text-[11px] font-bold text-[#141416] hover:bg-white"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              QR Invite
+            </button>
             <button
               type="button"
               onClick={copyInvite}
@@ -246,7 +265,7 @@ export function MembersTab({
                         <span
                           className={`rounded-md px-2 py-0.5 font-mono-tech text-[10px] font-semibold ${
                             m.role === 'admin'
-                              ? 'bg-[#7B7FF6] text-white'
+                              ? 'bg-[#7B7FF6] text-[#141416]'
                               : 'bg-[#2C2C30] text-[#FCD866]'
                           }`}
                         >
@@ -264,9 +283,14 @@ export function MembersTab({
                         )}
                       </div>
 
-                      <p className="mt-1 font-mono-tech text-[11px] text-[#9B9BA3]">
+                      <p className="mt-1 break-words font-mono-tech text-[11px] text-[#9B9BA3]">
                         Joined {m.joined_at} <span className="mx-1 text-white/25">|</span> UPI:{' '}
                         {m.upi_id || 'Not set'}
+                        {m.email ? (
+                          <>
+                            <span className="mx-1 text-white/25">|</span> {m.email}
+                          </>
+                        ) : null}
                       </p>
 
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -283,20 +307,35 @@ export function MembersTab({
                           {formatMinorToCurrency(net, trip.base_currency)}
                         </span>
 
-                        {(isAdmin || m.id === currentMemberId) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingUpiId(m.id);
-                              setUpiDraft(m.upi_id ?? '');
-                            }}
-                            className="rounded-full bg-[#2C2C30] px-2.5 py-0.5 font-mono-tech text-[10px] font-medium text-white hover:bg-white/15"
-                          >
-                            Edit UPI
-                          </button>
+                        {isTripOpen && (isAdmin || m.id === currentMemberId) && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingUpiId(m.id);
+                                setUpiDraft(m.upi_id ?? '');
+                              }}
+                              className="rounded-full bg-[#2C2C30] px-2.5 py-0.5 font-mono-tech text-[10px] font-medium text-white hover:bg-white/15"
+                            >
+                              Edit UPI
+                            </button>
+                            {onUpdateEmail && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingEmailId(m.id);
+                                  setEmailDraft(m.email ?? '');
+                                }}
+                                className="inline-flex items-center gap-1 rounded-full bg-[#2C2C30] px-2.5 py-0.5 font-mono-tech text-[10px] font-medium text-white hover:bg-white/15"
+                              >
+                                <Mail className="h-2.5 w-2.5" />
+                                {m.email ? 'Edit Email' : 'Add Email'}
+                              </button>
+                            )}
+                          </>
                         )}
 
-                        {isAdmin && trip.status === 'active' && (
+                        {isAdmin && isTripOpen && (
                           <button
                             type="button"
                             onClick={() => openReconcile(m)}
@@ -307,7 +346,7 @@ export function MembersTab({
                           </button>
                         )}
 
-                        {trip.is_demo && isAdmin && m.role !== 'admin' && m.status === 'active' && (
+                        {trip.is_demo && isAdmin && isTripOpen && m.role !== 'admin' && m.status === 'active' && (
                           <button
                             type="button"
                             onClick={() => openReconcile(m, '2026-12-03')}
@@ -317,7 +356,7 @@ export function MembersTab({
                           </button>
                         )}
 
-                        {isAdmin && m.role !== 'admin' && (
+                        {isAdmin && isTripOpen && m.role !== 'admin' && (
                           <>
                             {m.status === 'active' ? (
                               <button
@@ -382,6 +421,28 @@ export function MembersTab({
                   </div>
                 )}
 
+                {editingEmailId === m.id && onUpdateEmail && (
+                  <div className="mt-3 flex gap-2 border-t border-white/10 pt-2.5">
+                    <input
+                      type="email"
+                      value={emailDraft}
+                      onChange={(e) => setEmailDraft(e.target.value)}
+                      placeholder="traveler@example.com"
+                      className="flex-1 rounded-full bg-[#2C2C30] px-3 py-1.5 font-mono-tech text-xs text-white outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onUpdateEmail(m.id, emailDraft);
+                        setEditingEmailId(null);
+                      }}
+                      className="rounded-full bg-[#BCEBF3] px-3.5 py-1.5 font-mono-tech text-xs font-bold text-[#141416]"
+                    >
+                      Save
+                    </button>
+                  </div>
+                )}
+
                 {leaveTargetId === m.id && (
                   <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/10 pt-2.5 font-mono-tech text-xs">
                     <span className="text-[#9B9BA3]">Exit Date:</span>
@@ -417,7 +478,7 @@ export function MembersTab({
         </div>
 
         {/* Add Offline/Guest Companion Form (toggled via Coral FAB) */}
-        {isAdmin && showAddForm && (
+        {isAdmin && isTripOpen && showAddForm && (
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -476,9 +537,36 @@ export function MembersTab({
           </form>
         )}
 
-        {/* Floating Coral + FAB */}
-        {isAdmin && (
-          <div className="mt-5 flex justify-end">
+        {/* Optional Google Account Linking + Floating Coral + FAB */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <button
+              type="button"
+              onClick={async () => {
+                setLinkStatus(null);
+                try {
+                  const supabase = createClient();
+                  const { error } = await supabase.auth.linkIdentity({
+                    provider: 'google',
+                    options: { redirectTo: window.location.href },
+                  });
+                  if (error) {
+                    setLinkStatus('Google sign-in is not enabled on this Supabase project.');
+                  }
+                } catch {
+                  setLinkStatus('Google account linking unavailable.');
+                }
+              }}
+              className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#222225] px-4 py-2 font-mono-tech text-xs font-semibold text-[#BCEBF3] transition hover:bg-[#2C2C30]"
+            >
+              Link Google Account to Sync Across Devices
+            </button>
+            {linkStatus && (
+              <p className="mt-1.5 font-mono-tech text-[11px] text-[#9B9BA3]">{linkStatus}</p>
+            )}
+          </div>
+
+          {isAdmin && isTripOpen && (
             <button
               type="button"
               onClick={() => setShowAddForm((v) => !v)}
@@ -487,9 +575,17 @@ export function MembersTab({
             >
               <Plus className="h-6 w-6 stroke-[2.5]" />
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
+
+      <QrInviteModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        trip={trip}
+        isAdmin={isAdmin}
+        onRotateJoinCode={onRotateJoinCode}
+      />
 
       <ReconciliationPreviewModal
         key={reconTarget ? `${reconTarget.id}-${reconLeftOverride ?? 'default'}` : 'closed'}

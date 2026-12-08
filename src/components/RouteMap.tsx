@@ -5,6 +5,14 @@ import { useEffect, useRef, useState } from 'react';
 import { TRAVEL_MODE_CONFIG } from '@/lib/finance/haversine';
 import type { RouteLeg, RouteStop } from '@/types/trip';
 
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
 interface RouteMapProps {
   stops: RouteStop[];
   legs: RouteLeg[];
@@ -100,12 +108,18 @@ export function RouteMap({
 
       const spendLabel = spendByStop[stop.id];
       const popup = new maplibregl.Popup({ offset: 18 }).setHTML(
-        `<div style="font-family:sans-serif;font-size:12px;"><strong>${index + 1}. ${stop.name}</strong>${
+        `<div style="font-family:sans-serif;font-size:12px;"><strong>${index + 1}. ${escapeHtml(
+          stop.name
+        )}</strong>${
           spendLabel
-            ? `<div style="color:#4f46e5;font-weight:700;margin-top:2px;">Spend: ${spendLabel}</div>`
+            ? `<div style="color:#4f46e5;font-weight:700;margin-top:2px;">Spend: ${escapeHtml(
+                spendLabel
+              )}</div>`
             : ''
         }${
-          stop.notes ? `<div style="color:#475569;margin-top:2px;">${stop.notes}</div>` : ''
+          stop.notes
+            ? `<div style="color:#475569;margin-top:2px;">${escapeHtml(stop.notes)}</div>`
+            : ''
         }</div>`
       );
 

@@ -27,7 +27,7 @@ Follow these 5 steps on **[tripsplit-sepia.vercel.app](https://tripsplit-sepia.v
 2. **Switch Personas & Audit Temporal Fairness:** Use the top **Demo Persona** bar (`Aman [Admin]` vs. `Neha [Joined 12-04]` vs. `Karan [Left 12-06]`), open **Expenses**, scrub the **Balance Time Slider** (`Pre-Trip` &rarr; `Day 2` &rarr; `Final`), and tap **Neha** to open **"Why does Neha owe/get this?"** verifying Day 1–2 bills (`₹9,000` hotel advance, `₹2,400` dinner) are excluded.
 3. **Inspect Route Map & Mid-Route Insertion:** Open **Route & Map** to view the same-origin Web Worker MapLibre GL vector map, mode-coded leg polylines, boarding buffers (`+120m` flight, `+30m` train, `+15m` bus), and click **Insert stop here** or reorder stops via drag-and-drop / keyboard **Up / Down** controls.
 4. **Verify Exact DP Debt Collapse & UPI Settlement:** Open **Settlement & Charts** to trace **Before: Bilateral Debts** (`5` raw edges) vs. **After: Exact DP Plan** (`3` optimal transfers), toggle any chart via **Show as Table**, and click **Settle / QR** to test the **Triple-Mode UPI Settlement Drawer** (`QR + Save`, `Copy VPA / Amount`, `Mark as Settled`).
-5. **Test Append-Only Reconciliation & AI Copilot:** Open **Members** as Admin, click **Reconcile Dates** on any member to preview zero-sum adjustments before committing to `expense_split_adjustments`, or test **NL Expense Draft** and **Scan Bill / Receipt** inside **Add Expense**.
+5. **Test Append-Only Reconciliation & 1-Tap Quick Scan:** Open **Members** as Admin, click **Reconcile Dates** on any member to preview zero-sum adjustments before committing to `expense_split_adjustments`, or tap **Scan Bill** in the header / mobile dock (`QuickReceiptScanModal.tsx`) to extract receipt totals & line items, auto-assign `Paid by` to the active traveler, and toggle **Equal Split** vs **By Item** with integer tax/tip proration.
 
 ---
 
@@ -56,10 +56,10 @@ Follow these 5 steps on **[tripsplit-sepia.vercel.app](https://tripsplit-sepia.v
 | Pillar | Concrete Proof in Repository |
 | :--- | :--- |
 | **Problem Statement Alignment** | Covers all Section 4 workflows (trip/member lifecycle, multi-stop routes with mid-trip inserts & 6 travel modes, temporal/fixed-cost splitting, live balances & minimal settlement), all 9 Section 5 edge cases, Section 9 pre-filled Rajasthan demo, and **zero LLM usage for financial arithmetic**. |
-| **Code Quality** | Strict TypeScript (`tsc --noEmit`), framework-agnostic pure domain engine in [`src/lib/finance/`](src/lib/finance), reusable UI primitives in [`src/components/ui/Primitives.tsx`](src/components/ui/Primitives.tsx), ESLint (`0` errors / `0` warnings), and GitHub Actions CI gating every push/PR to `main`. |
-| **Security** | Scoped per-command PostgreSQL RLS across 13 tables, `BEFORE UPDATE` trigger privilege-escalation guards (`003_security_hardening.sql`), RPC-only expense & append-only reconciliation writes, shared-store Postgres API rate limiting (`429 + Retry-After`), JPEG/PNG/WebP magic-byte verification, CSP/HSTS headers, and OWASP CWE-1236 CSV neutralization. |
-| **Efficiency** | Same-origin MapLibre Web Worker ([`public/maplibre-gl-worker.mjs`](public/maplibre-gl-worker.mjs)) keeping tile/vector parsing off the main thread, typed-array (`Float64Array`/`Int16Array`/`Int32Array`) bitmask DP for `k <= 16`, `O(1)` ASCII base-62 fractional-index stop insertion, `Promise.all` 11-table parallel hydration, `useMemo` financial selectors, and `localStorage` offline caching. |
-| **Testing** | **15 deterministic unit tests** ([`finance.test.ts`](src/lib/finance/__tests__/finance.test.ts)), **2,500 randomized property trials** (`2,000` multi-expense fuzz + `500` independent DFS oracle checks in [`finance.property.test.ts`](src/lib/finance/__tests__/finance.property.test.ts)), **3 live Postgres RLS/concurrency tests** ([`db-security-concurrency.test.ts`](tests/integration/db-security-concurrency.test.ts)), and **3 Playwright E2E specs** ([`tripsplit.spec.ts`](tests/e2e/tripsplit.spec.ts)). |
+| **Code Quality** | Strict TypeScript (`tsc --noEmit`), framework-agnostic pure domain engine in [`src/lib/finance/`](src/lib/finance), reusable UI primitives in [`src/components/ui/Primitives.tsx`](src/components/ui/Primitives.tsx), ESLint (`0` errors / `0` warnings), and GitHub Actions CI (`npm run security:check` + build) gating every push/PR to `main`. |
+| **Security** | Scoped per-command PostgreSQL RLS across 15 public tables, `BEFORE UPDATE` trigger privilege-escalation guards (`003_security_hardening.sql`), RPC-only expense, activity & append-only reconciliation writes, shared-store Postgres API rate limiting (`429 + Retry-After`), HTTP `415` Content-Type & JPEG/PNG/WebP magic-byte verification, SSRF bounds checking, CSP/HSTS headers, and OWASP CWE-1236 CSV neutralization. |
+| **Efficiency** | Same-origin MapLibre Web Worker ([`public/maplibre-gl-worker.mjs`](public/maplibre-gl-worker.mjs)) keeping tile/vector parsing off the main thread, typed-array (`Float64Array`/`Int16Array`/`Int32Array`) bitmask DP for `k <= 16`, `O(1)` ASCII base-62 fractional-index stop insertion with collision healing, `Promise.all` parallel hydration, `useMemo` financial selectors, and `localStorage` offline caching. |
+| **Testing** | **89 Vitest tests across 11 files** (unit, strict date, integer receipt parsing/proration, FX micros, 3-way merge, SHA-256 ledger hash, category guess, settlement email, adversarial finance/API fuzzing & **2,500+** property trials), **PostgreSQL RLS Matrix & concurrency race suites** ([`rls-matrix.test.ts`](tests/integration/rls-matrix.test.ts), [`db-security-concurrency.test.ts`](tests/integration/db-security-concurrency.test.ts)), and **Playwright + `axe-core` WCAG 2.1 AA E2E suites** ([`tripsplit.spec.ts`](tests/e2e/tripsplit.spec.ts), [`a11y-devices.spec.ts`](tests/e2e/a11y-devices.spec.ts)). |
 | **Accessibility** | WCAG AA contrast across dark `#161618` / `#222225` and pastel surfaces (`#FA6754`, `#BCEBF3`, `#C6D3C9`, `#FCD866`, `#7B7FF6`), Skip-to-Content link, keyboard Up/Down stop reordering, `Esc`-closable `role="dialog"` `aria-modal="true"` drawers, **Show as Table** toggles on charts, `prefers-reduced-motion` support, and `320px`/`375px` zero-overflow mobile layout. |
 
 ---
@@ -78,10 +78,15 @@ Follow these 5 steps on **[tripsplit-sepia.vercel.app](https://tripsplit-sepia.v
 3. **Interactive Before vs. After Debt Graph:** Side-by-side SVG visualizer ([`DebtSimplificationGraph.tsx`](src/components/DebtSimplificationGraph.tsx)) comparing bilateral obligations (highlighting circular debts) against the Exact Subset-Sum DP plan with node hover/focus tracing.
 4. **Effective Balance Time Slider & Audit Drawer:** Scrub across `Pre-Trip`, `Day 1...N`, and `Final` snapshots (excluding post-trip settlements from earlier days) and open **"Why does [Member] owe/get this?"** for itemized equations and exclusions.
 5. **Append-Only Date-Reconciliation Ledger:** Admins preview every affected bill and net member delta before `apply_member_date_reconciliation(...)` appends zero-sum `expense_split_adjustments` without mutating historical `expense_splits`.
-6. **Secured Multimodal Receipt Scanner & AI Helpers:** Gemini receipt line-item extraction with proportional tax/tip splitting (`4 MB` limit, magic-byte validation, Postgres rate limiting), cached Stop Guide, NL Expense Draft, and Shareable AI Trip Recap (all strictly non-financial).
+6. **1-Tap Quick Scan & Split + Multimodal Receipt Scanner (`QuickReceiptScanModal.tsx`):** Direct **Scan Bill** button in desktop header and mobile bottom dock triggers camera/gallery capture, auto-assigns `paid_by` to the active traveler, parses minor-unit totals & line items (`receiptSplit.ts`), supports **Equal Split** vs **By Item** integer tax/tip proration, runs duplicate checks & 8s Undo Delete, and falls back gracefully to `ExpenseDrawer.tsx`. Also includes cached Stop Guides, NL Expense Draft, and Shareable AI Trip Recap (all strictly non-financial).
 7. **Route Map, Boarding Buffers & Schedule Sanity Checker:** MapLibre GL + OpenFreeMap + Photon geocoding + OpenRouteService / Haversine ETAs with boarding buffers, schedule-inversion warnings, and per-stop spend tooltips.
 8. **India-Ready Triple-Mode UPI Settlement Drawer:** Generates dynamic scannable UPI QR + **Save QR to Gallery**, one-tap VPA/amount copy with CBS verification guidance, `upi://pay` links, and **Mark as Settled** persistence.
-9. **Collaboration, FX, Exports & Resilience:** Supabase Realtime + Presence, per-expense comment threads, 2-hour duplicate expense warning, 8-second Undo Delete toast for expenses/stops, Frankfurter FX rate snapshots, WhatsApp/CSV/PDF exports, and offline `localStorage` fallback.
+9. **Collaboration, FX, Exports & Resilience:** Supabase Realtime + Presence, per-expense comment threads, 2-hour duplicate expense warning, 8-second Undo Delete toast for expenses/stops, Frankfurter FX rate snapshots (`fx_rate_micros`), WhatsApp/CSV/PDF exports, and offline `localStorage` fallback.
+10. **Placeholder Members & Claiming (`claim_placeholder_member`):** Admins pre-add guest travelers immediately assignable to expenses/stops and claimable atomically on `/join/[code]` without duplicate rows.
+11. **Three-Way Field-Level Conflict Merge Modal:** Disjoint edits auto-merge via `conflictMerge.ts`; true field collisions open a side-by-side **Keep Mine / Take Theirs / Edit Merged** modal before retrying.
+12. **Unified Activity Feed, Same-Day Minute Guard & QR Invites:** Append-only `trip_activity_events` timeline (`Asia/Kolkata`), clock-skew guarded `join_trip_by_code` + same-day minute eligibility, rotatable join codes, and scannable **QR Invite Pass** (`QrInviteModal.tsx`).
+13. **Route Mode Inheritance, Centroid Bias & Offline Guides:** Mid-route inserts & removals inherit/re-stitch leg travel modes with collision healing, `PlaceAutocomplete` biases toward trip centroid, and `StopGuideDrawer` bundles regional Indian dishes + Wikipedia `/api/nearby-landmarks` + OSM restaurant links.
+14. **Budget Burn-Rate, Expandable Transparency & Integrity:** Overview burn-rate projection gauge, per-stop spend tooltips, Quick Split Presets, Settlement Progress checklist, expandable Paid-vs-Consumed rows, deterministic **Resend / `mailto:` Settlement Email**, **SHA-256 Ledger Integrity Hash**, and optional **Google Account Linking**.
 
 ---
 
@@ -133,7 +138,7 @@ flowchart LR
   subgraph DB["Supabase (PostgreSQL + Realtime)"]
     Auth["Anonymous Auth & RLS Policies"]
     RPC["Atomic SECURITY DEFINER RPCs<br/>save_expense · insert_stop · reconcile · clone_demo"]
-    Tables["13 Tables + Triggers<br/>Immutable Splits · Append-Only Adjustments · Rate Limits"]
+    Tables["15 Tables + Triggers<br/>Immutable Splits · Adjustments · Placeholders · Activity Feed"]
     Auth --> RPC --> Tables
   end
 
@@ -155,34 +160,46 @@ TripSplit/
 │   ├── 001_init.sql                      # 9 core tables, COLLATE "C" index, RLS, core RPCs
 │   ├── 002_grants.sql                    # Table/routine privileges for authenticated role
 │   ├── 003_security_hardening.sql        # Trigger escalation guard, active-trip locks, RPC-only writes
-│   └── 004_ledger_security_enhancements.sql # 4 new tables (reconciliation, rate limits, comments), guards & clone_demo
-├── scripts/capture-screenshots.mjs       # Playwright automated screenshot capture
+│   ├── 004_ledger_security_enhancements.sql # 4 ledger/security tables (reconciliation, rate limits, comments), guards & clone_demo
+│   ├── 005_join_date_server_authoritative.sql # Server-authoritative join date baseline
+│   └── 006_competitive_features_and_hardening.sql # 2 tables (placeholder_members, trip_activity_events), fx_rate_micros, reopen_trip, collision healing & closed-trip lock
+├── scripts/
+│   ├── capture-screenshots.mjs           # Playwright automated screenshot capture
+│   └── security-check.mjs                # Client bundle secret scan, security headers & npm audit gate
 ├── tests/
-│   ├── integration/db-security-concurrency.test.ts # Multi-user RLS, rollback & concurrency tests
-│   └── e2e/tripsplit.spec.ts             # Chromium E2E, 2-context sync, 320px/375px overflow tests
+│   ├── integration/
+│   │   ├── db-security-concurrency.test.ts # Multi-user RLS, rollback, collision & claim race tests
+│   │   └── rls-matrix.test.ts            # 6-context × table × RPC automated RLS matrix
+│   └── e2e/
+│       ├── tripsplit.spec.ts             # Chromium E2E, 2-context sync, 320px/375px overflow tests
+│       └── a11y-devices.spec.ts          # Multi-viewport (320px-1440px) & axe-core WCAG 2.1 AA suite
 ├── src/
 │   ├── app/
 │   │   ├── globals.css                   # Design tokens, custom scrollbar, reduced-motion, print rules
 │   │   ├── icon.svg                      # TripSplit geometric vector favicon
 │   │   ├── layout.tsx                    # DM Sans, Plus Jakarta Sans & JetBrains Mono via next/font
 │   │   ├── page.tsx                      # Landing bento, 1-click Rajasthan Demo CTA, Create Trip modal
-│   │   ├── join/[code]/page.tsx          # Frictionless invite link join flow
-│   │   ├── trip/[id]/page.tsx            # Desktop vertical rail, mobile bottom dock, persona bar, tabs
-│   │   └── api/                          # scan-receipt, expense-draft, stop-guide, trip-recap, directions
+│   │   ├── join/[code]/page.tsx          # Placeholder member claim cards & invite link join flow
+│   │   ├── trip/[id]/page.tsx            # Desktop vertical rail, mobile bottom dock + Scan Bill CTA, persona bar, tabs
+│   │   └── api/                          # ai/* (scan-receipt, expense-draft, stop-guide, trip-recap), directions, nearby-landmarks, settlement-email
 │   ├── components/
-│   │   ├── ui/Primitives.tsx             # ActionCircleButton, BackCircleButton, FilterPill, NestedStatTile, MemberAvatar, PresentationFrameToggle
+│   │   ├── ui/Primitives.tsx             # ActionCircleButton, BackCircleButton, FilterPill, NestedStatTile, MemberAvatar (Intl.Segmenter), PresentationFrameToggle
 │   │   ├── illustrations/                # TripSplitLogo, TravelersHero, ReceiptLedgerArt, TripModeArt
-│   │   ├── OverviewBento.tsx             # 6-card overview dashboard + Spend chart/table + AI Copilot
-│   │   ├── RouteMap.tsx & RouteTab.tsx   # MapLibre vector map, @dnd-kit + keyboard reorder, mid-route insert
-│   │   ├── ExpensesTab.tsx & ExpenseDrawer.tsx # Categories, Balance Time Slider, Audit Drawer, Receipt Splitter
+│   │   ├── OverviewBento.tsx             # 6-card overview dashboard, burn-rate gauge, spend chart/table & AI Copilot
+│   │   ├── RouteMap.tsx & RouteTab.tsx   # MapLibre vector map, per-stop tooltips, @dnd-kit + keyboard reorder, mid-route insert
+│   │   ├── ExpensesTab.tsx & ExpenseDrawer.tsx # Categories, Balance Time Slider, Audit Drawer, 3-way conflict modal, Quick Split Presets
+│   │   ├── QuickReceiptScanModal.tsx     # 1-tap Scan & Divide bill sheet (Equal Split / By Item + integer proration)
+│   │   ├── ActivityFeed.tsx              # Unified Asia/Kolkata live activity timeline tab
+│   │   ├── QrInviteModal.tsx             # Scannable QR invite pass + copy/Web Share dialog
 │   │   ├── DebtSimplificationGraph.tsx   # Before/After interactive bilateral vs Exact DP SVG graphs
-│   │   ├── AnalyticsTab.tsx & UpiSettlementDrawer.tsx # Recharts + table toggles, UPI QR, CSV/PDF/WhatsApp exports
-│   │   ├── MembersTab.tsx & MembersModal.tsx # Member roster, UPI VPA editor, Date Reconciliation modal
-│   │   └── StopGuideDrawer.tsx & PlaceAutocomplete.tsx # Photon search & cached AI city guide drawer
-│   ├── hooks/useTripData.ts              # 11-table parallel load, Realtime channels, Presence, offline cache
+│   │   ├── AnalyticsTab.tsx & UpiSettlementDrawer.tsx # Recharts + table toggles, settlement email, SHA-256 ledger hash, UPI QR, CSV/PDF/WhatsApp exports
+│   │   ├── MembersTab.tsx & MembersModal.tsx # Member roster, placeholders, UPI VPA editor, Date Reconciliation modal
+│   │   └── StopGuideDrawer.tsx & PlaceAutocomplete.tsx # Centroid-biased Photon search, regional food & landmark city guide drawer
+│   ├── hooks/useTripData.ts              # 11-resource parallel hydration, Realtime channels, Presence, offline cache
 │   └── lib/
-│       ├── finance/                      # types, eligibility, splitter, reconciliation, settlement, fractional, haversine, analytics, csv, __tests__
-│       ├── security/apiGuard.ts          # Bearer auth verification, membership check & rate limit wrapper
+│       ├── finance/                      # types, date, eligibility, splitter, receiptSplit, reconciliation, settlement, conflictMerge, categoryGuess, fx, fractional, haversine, analytics, csv, ledgerHash, settlementEmail, regionalFood, __tests__
+│       ├── security/                     # apiGuard.ts, requestGuards.ts, __tests__/adversarial.test.ts
+│       ├── unicode.ts & date.ts          # Intl.Segmenter grapheme avatar helper & local ISO date helpers
 │       └── ai/staticGuides.ts            # Curated offline destination guides
 ├── next.config.ts                        # CSP, HSTS, X-Frame-Options, Referrer-Policy, Permissions-Policy
 └── LICENSE                               # MIT License
@@ -197,7 +214,7 @@ TripSplit/
 <details>
 <summary><strong>Security Architecture Details</strong></summary>
 
-- **PostgreSQL RLS & Privilege-Escalation Guards:** Every table enforces `is_trip_member(trip_id)` / `is_trip_admin(trip_id)`. Direct client `INSERT`/`UPDATE`/`DELETE` on `expenses`, `expense_splits`, `reconciliation_events`, `expense_split_adjustments`, `api_rate_limits`, and self-inserts into `trip_members` are blocked (`003_security_hardening.sql`, `004_ledger_security_enhancements.sql`). `BEFORE UPDATE` triggers prevent non-admins from changing `role`, `joined_at`, or `left_at`, and guard against removing the last Admin or hard-deleting members with financial records.
+- **PostgreSQL RLS & Privilege-Escalation Guards:** Every public table enforces `is_trip_member(trip_id)` / `is_trip_admin(trip_id)`. Direct client `INSERT`/`UPDATE`/`DELETE` on `expenses`, `expense_splits`, `reconciliation_events`, `expense_split_adjustments`, `api_rate_limits`, `placeholder_members`, and `trip_activity_events`, plus self-inserts into `trip_members`, are blocked (`003_security_hardening.sql`, `004_ledger_security_enhancements.sql`, `006_competitive_features_and_hardening.sql`). `BEFORE UPDATE` triggers prevent non-admins from changing `role`, `joined_at`, or `left_at`, enforce `005` + `006` server-authoritative 5-minute clock-skew join checks, harden closed-trip locks across all child tables, and guard against removing the last Admin or hard-deleting members with financial records.
 - **Shared-Store Postgres Rate Limiting:** Serverless-safe `check_and_increment_rate_limit(...)` uses row-level locking across concurrent Vercel instances on all 4 AI endpoints (`/api/ai/*`), returning HTTP `429` with `Retry-After`.
 - **Upload & Header Hardening:** `/api/ai/scan-receipt` enforces a `4 MB` limit, inspects JPEG/PNG/WebP magic bytes directly in memory, validates structured Zod outputs, and treats AI output as untrusted data. [`next.config.ts`](next.config.ts) enforces `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Permissions-Policy`. CSV exports neutralize leading `=`, `+`, `-`, `@`, `\t`, and `\r` characters (`src/lib/finance/csv.ts`).
 
@@ -235,9 +252,10 @@ Every pull request and push to `main` triggers [`.github/workflows/ci.yml`](.git
 | :--- | :--- |
 | `npx tsc --noEmit` | Full strict TypeScript static typecheck across `src/` & tests |
 | `npm run lint` | ESLint (`eslint-config-next`) with zero errors and zero warnings |
-| `npm test` | **17 Vitest specs** across 2 files: **15** deterministic unit tests + **2,000** randomized multi-expense trials + **500** independent DFS oracle cross-checks |
-| `npm run test:integration` | **3 live PostgreSQL tests** verifying multi-user RLS isolation, privilege-escalation blocks, atomic RPC rollbacks, rate limits & `Promise.all` concurrency (requires `.env.local`) |
-| `npm run test:e2e` | **3 Playwright Chromium E2E tests** verifying Rajasthan Demo & MapLibre worker load, 2-context Admin/Member real-time sync + reconciliation + closed lock, and `320px`/`375px` zero overflow |
+| `npm test` | **89 Vitest tests** across 11 files: unit, strict date, receipt minor-unit parsing/proration, FX micros, 3-way conflict merge, SHA-256 ledger hash, category guess, settlement email, adversarial API/finance fuzzing & **2,500+** property trials |
+| `npm run security:check` | Scans `.next/static` client bundles and `NEXT_PUBLIC_*` vars for secret leaks, verifies CSP/HSTS/XFO headers in `next.config.ts`, and runs `npm audit --audit-level=high` |
+| `npm run test:integration` | Live PostgreSQL RLS matrix (6 contexts across public tables & RPCs), privilege-escalation blocks, atomic RPC rollbacks, rate limits & `Promise.all` stop/expense/claim concurrency races (requires `.env.local`) |
+| `npm run test:e2e` | Playwright E2E + `@axe-core/playwright` WCAG 2.1 AA audits across `320px`, `375px`, `768px`, and `1440px` viewports |
 | `npm run build` | Production Next.js 16 Turbopack build across all static & API routes |
 | `npm run screenshots` | Captures desktop & mobile screenshots into [`docs/screenshots/`](docs/screenshots) |
 
@@ -252,10 +270,12 @@ Every pull request and push to `main` triggers [`.github/workflows/ci.yml`](.git
    ```
 2. **Create `.env.local`** in the project root with your Supabase project credentials (and optional AI/routing keys).
 3. **Provision Supabase PostgreSQL migrations in exact order** via the Supabase SQL Editor:
-   1. `supabase/migrations/001_init.sql`
-   2. `supabase/migrations/002_grants.sql`
-   3. `supabase/migrations/003_security_hardening.sql`
-   4. `supabase/migrations/004_ledger_security_enhancements.sql`
+   - `supabase/migrations/001_init.sql`
+   - `supabase/migrations/002_grants.sql`
+   - `supabase/migrations/003_security_hardening.sql`
+   - `supabase/migrations/004_ledger_security_enhancements.sql`
+   - `supabase/migrations/005_join_date_server_authoritative.sql`
+   - `supabase/migrations/006_competitive_features_and_hardening.sql`
 4. **Enable Anonymous Sign-Ins** in Supabase Dashboard (**Authentication &rarr; Sign In / Providers &rarr; Allow anonymous sign-ins**).
 5. **Run the development server:**
    ```bash
@@ -270,6 +290,8 @@ Every pull request and push to `main` triggers [`.github/workflows/ci.yml`](.git
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase publishable client key | Demo/DB disabled; setup notice shown |
 | `GEMINI_API_KEY` | No | Server-side AI Stop Guides, Receipt OCR, NL Expense Draft & Trip Recap | Deterministic regex parser, curated offline Indian guides & recap templates |
 | `OPENROUTESERVICE_API_KEY` | No | Server-side road/transit polylines & distance matrix | Haversine distance + travel-mode speed & boarding buffers |
+| `RESEND_API_KEY` | No | Server-side settlement email delivery (`/api/settlement-email`) | Graceful prefilled `mailto:` fallback link |
+| `RESEND_FROM` | No | Custom sender address for Resend emails | Defaults to `TripSplit <onboarding@resend.dev>` |
 
 ### 3. Declared Open-Source Libraries (from `package.json`)
 
@@ -279,7 +301,7 @@ Every pull request and push to `main` triggers [`.github/workflows/ci.yml`](.git
 | **Backend & Validation** | `@supabase/supabase-js` (`^2.120.0`), `@supabase/ssr` (`^0.12.7`), `zod` (`^4.6.7`) |
 | **Maps, Charts & Drag-Drop** | `maplibre-gl` (`^6.21.0`), `recharts` (`^3.11.3`), `@dnd-kit/core` (`^6.3.1`), `@dnd-kit/sortable` (`^10.0.0`), `@dnd-kit/utilities` (`^3.2.2`), `qrcode` (`^1.5.4`) |
 | **AI SDK (Non-Financial Only)** | `@google/genai` (`^3.8.0`) |
-| **Testing & Tooling** | `vitest` (`^5.1.2`), `@playwright/test` (`^1.65.2`), `eslint` (`^10`), `eslint-config-next` (`16.5.1`), `@tailwindcss/turbopack` (`4.3.3`) |
+| **Testing & Tooling** | `vitest` (`^5.1.2`), `@playwright/test` (`^1.65.2`), `@axe-core/playwright` (`^4.14.1`), `eslint` (`^10`), `eslint-config-next` (`16.5.1`), `@tailwindcss/turbopack` (`4.3.3`), `@types/node` (`^24.19.4`), `@types/qrcode` (`^1.5.6`), `@types/react` (`^19`), `@types/react-dom` (`^19`) |
 | **Fonts (via `next/font/google`)** | `DM Sans` (`--font-display`), `Plus Jakarta Sans` (`--font-body`), `JetBrains Mono` (`--font-mono` for code/formulas) |
 
 ---

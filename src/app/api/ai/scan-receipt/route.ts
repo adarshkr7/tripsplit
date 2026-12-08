@@ -3,8 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getGeminiCandidateModels } from '@/lib/ai/gemini';
 import { guardAuthenticatedAiRoute } from '@/lib/security/apiGuard';
-
-const MAX_FILE_BYTES = 4 * 1024 * 1024; // 4 MB
+import { detectImageMagicMime, MAX_RECEIPT_BYTES } from '@/lib/security/requestGuards';
 
 const ReceiptItemSchema = z.object({
   name: z.string().min(1).max(80),
@@ -19,35 +18,6 @@ const ReceiptSchema = z.object({
   category: z.enum(['stay', 'food', 'transport', 'activities', 'shopping', 'other']),
   lineItems: z.array(ReceiptItemSchema).max(30),
 });
-
-function detectImageMagicMime(buf: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' | null {
-  if (buf.length < 12) return null;
-  // JPEG: FF D8 FF
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return 'image/jpeg';
-  }
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
-  if (
-    buf[0] === 0x89 &&
-    buf[1] === 0x50 &&
-    buf[2] === 0x4e &&
-    buf[3] === 0x47 &&
-    buf[4] === 0x0d &&
-    buf[5] === 0x0a &&
-    buf[6] === 0x1a &&
-    buf[7] === 0x0a
-  ) {
-    return 'image/png';
-  }
-  // WebP: RIFF....WEBP
-  if (
-    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    buf.subarray(8, 12).toString('ascii') === 'WEBP'
-  ) {
-    return 'image/webp';
-  }
-  return null;
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -72,7 +42,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Receipt image file is required.' }, { status: 400 });
     }
 
-    if (file.size <= 0 || file.size > MAX_FILE_BYTES) {
+    if (file.size <= 0 || file.size > MAX_RECEIPT_BYTES) {
       return NextResponse.json(
         { error: 'Receipt image must be between 1 byte and 4 MB.' },
         { status: 400 }

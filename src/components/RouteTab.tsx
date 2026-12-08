@@ -121,7 +121,7 @@ interface SortableStopCardProps {
   onMoveDown: () => void;
   onEdit: (stop: RouteStop) => void;
   onDelete: (stopId: string) => void;
-  onOpenGuide: (cityName: string) => void;
+  onOpenGuide: (stop: RouteStop) => void;
 }
 
 function SortableStopCard({
@@ -216,12 +216,17 @@ function SortableStopCard({
                 <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#FA6754] font-display text-xs font-bold text-[#141416]">
                   {index + 1}
                 </span>
-                <h3 className="font-display text-base font-bold uppercase tracking-tight text-white">
+                <h3 className="break-words font-display text-base font-bold uppercase tracking-tight text-white">
                   {stop.name}
                 </h3>
                 <span className="rounded-md bg-[#2C2C30] px-2 py-0.5 font-mono-tech text-[10px] font-semibold uppercase text-[#9B9BA3]">
                   {roleBadge}
                 </span>
+                {(stop.lat == null || stop.lng == null) && (
+                  <span className="rounded-full bg-[#2C2C30] border border-white/15 px-2 py-0.5 font-mono-tech text-[10px] font-medium text-[#FCD866]">
+                    Not pinned on map
+                  </span>
+                )}
                 <span
                   className={`rounded-full px-2 py-0.5 font-mono-tech text-[10px] font-semibold sm:hidden ${
                     isHighlightedStop ? 'bg-[#BCEBF3] text-[#141416]' : 'bg-[#2C2C30] text-[#9B9BA3]'
@@ -239,7 +244,7 @@ function SortableStopCard({
 
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {stop.stay_duration_mins != null && stop.stay_duration_mins > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#7B7FF6] px-2.5 py-0.5 font-mono-tech text-[11px] font-semibold text-white">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#7B7FF6] px-2.5 py-0.5 font-mono-tech text-[11px] font-semibold text-[#141416]">
                     <Clock className="h-3 w-3" />
                     Stay {formatDurationMins(stop.stay_duration_mins)}
                   </span>
@@ -286,7 +291,7 @@ function SortableStopCard({
 
           <ActionCircleButton
             ariaLabel={`Places & Food guide for ${stop.name}`}
-            onClick={() => onOpenGuide(stop.name)}
+            onClick={() => onOpenGuide(stop)}
           />
         </div>
       </div>
@@ -307,7 +312,7 @@ export function RouteTab({
   onReorderStops,
   onUpdateLegMode,
 }: RouteTabProps) {
-  const [guideCity, setGuideCity] = useState<string | null>(null);
+  const [guideStop, setGuideStop] = useState<RouteStop | null>(null);
   const [insertModalAfterIdx, setInsertModalAfterIdx] = useState<number | null>(null);
   const [newPlace, setNewPlace] = useState<PlaceSelection>({ name: '', lat: null, lng: null });
   const [newModePrev, setNewModePrev] = useState<TravelMode>('car');
@@ -332,6 +337,29 @@ export function RouteTab({
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } })
   );
+
+  const centroid = useMemo(() => {
+    const geo = stops.filter(
+      (s) => s.lat != null && s.lng != null && Number.isFinite(s.lat) && Number.isFinite(s.lng)
+    );
+    if (geo.length === 0) return { lat: null, lng: null };
+    const lat = geo.reduce((acc, s) => acc + (s.lat ?? 0), 0) / geo.length;
+    const lng = geo.reduce((acc, s) => acc + (s.lng ?? 0), 0) / geo.length;
+    return { lat, lng };
+  }, [stops]);
+
+  function openInsertModal(afterIdx: number) {
+    const prev = afterIdx >= 0 ? stops[afterIdx] : null;
+    const next = afterIdx + 1 < stops.length ? stops[afterIdx + 1] : null;
+    const existingLeg =
+      prev && next
+        ? legs.find((l) => l.from_stop_id === prev.id && l.to_stop_id === next.id)
+        : null;
+    const inheritedMode = existingLeg?.travel_mode ?? 'car';
+    setNewModePrev(inheritedMode);
+    setNewModeNext(inheritedMode);
+    setInsertModalAfterIdx(afterIdx);
+  }
 
   const spendByStop = useMemo(() => {
     const sums = new Map<string, number>();
@@ -440,7 +468,7 @@ export function RouteTab({
             {!isClosed && (
               <button
                 type="button"
-                onClick={() => setInsertModalAfterIdx(stops.length - 1)}
+                onClick={() => openInsertModal(stops.length - 1)}
                 className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] px-4 py-2 font-mono-tech text-xs font-bold text-white transition hover:bg-[#2C2C30]"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -454,7 +482,7 @@ export function RouteTab({
             spendByStop={spendByStop}
             onSelectStop={(id) => {
               const s = stops.find((item) => item.id === id);
-              if (s) setGuideCity(s.name);
+              if (s) setGuideStop(s);
             }}
           />
         </div>
@@ -535,7 +563,7 @@ export function RouteTab({
                     onMoveDown={() => onReorderStops(idx, Math.min(stops.length - 1, idx + 1))}
                     onEdit={openEditModal}
                     onDelete={onDeleteStop}
-                    onOpenGuide={setGuideCity}
+                    onOpenGuide={setGuideStop}
                   />
 
                   {nextStop && (
@@ -543,7 +571,7 @@ export function RouteTab({
                       <div className="hidden sm:col-span-2 sm:block" />
                       <div className="col-span-12 ml-2 flex flex-wrap items-center justify-between gap-2 border-l-2 border-dashed border-white/15 py-2.5 pl-3 sm:col-span-10 sm:ml-4 sm:pl-4">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#7B7FF6] px-3 py-1 font-mono-tech text-[11px] font-semibold text-white">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#7B7FF6] px-3 py-1 font-mono-tech text-[11px] font-semibold text-[#141416]">
                             <ModeIcon mode={currentMode} />
                             <select
                               aria-label={`Travel mode from ${stop.name} to ${nextStop.name}`}
@@ -552,7 +580,7 @@ export function RouteTab({
                               onChange={(e) =>
                                 onUpdateLegMode(leg, stop, nextStop, e.target.value as TravelMode)
                               }
-                              className="cursor-pointer bg-transparent font-mono-tech text-[11px] font-semibold text-white outline-none"
+                              className="cursor-pointer bg-transparent font-mono-tech text-[11px] font-semibold text-[#141416] outline-none"
                             >
                               {Object.entries(TRAVEL_MODE_CONFIG).map(([m, cfg]) => (
                                 <option key={m} value={m} className="bg-[#222225] text-white">
@@ -584,7 +612,7 @@ export function RouteTab({
                         {!isClosed && (
                           <button
                             type="button"
-                            onClick={() => setInsertModalAfterIdx(idx)}
+                            onClick={() => openInsertModal(idx)}
                             className="inline-flex items-center gap-1 rounded-full bg-[#FA6754] px-3 py-1 font-mono-tech text-[11px] font-bold text-[#141416] transition hover:bg-[#FF8675]"
                           >
                             <Plus className="h-3 w-3 stroke-[2.5]" />
@@ -639,6 +667,8 @@ export function RouteTab({
                   required
                   value={newPlace.name}
                   onChange={setNewPlace}
+                  biasLat={centroid.lat}
+                  biasLng={centroid.lng}
                   placeholder="e.g., Ajmer"
                 />
               </div>
@@ -754,7 +784,13 @@ export function RouteTab({
                 <label className="mb-1 block font-mono-tech text-xs text-[#9B9BA3]">
                   Stop Name
                 </label>
-                <PlaceAutocomplete required value={editPlace.name} onChange={setEditPlace} />
+                <PlaceAutocomplete
+                  required
+                  value={editPlace.name}
+                  onChange={setEditPlace}
+                  biasLat={centroid.lat}
+                  biasLng={centroid.lng}
+                />
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
@@ -827,7 +863,13 @@ export function RouteTab({
         </div>
       )}
 
-      <StopGuideDrawer cityName={guideCity} tripId={tripId} onClose={() => setGuideCity(null)} />
+      <StopGuideDrawer
+        cityName={guideStop?.name ?? null}
+        lat={guideStop?.lat ?? null}
+        lng={guideStop?.lng ?? null}
+        tripId={tripId}
+        onClose={() => setGuideStop(null)}
+      />
     </div>
   );
 }

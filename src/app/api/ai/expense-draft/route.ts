@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getGeminiCandidateModels } from '@/lib/ai/gemini';
 import { guardAuthenticatedAiRoute } from '@/lib/security/apiGuard';
+import { requireJsonContentType } from '@/lib/security/requestGuards';
 
 const DraftSchema = z.object({
   title: z.string(),
@@ -48,6 +49,8 @@ function deterministicParseDraft(prompt: string, memberNames: string[]) {
 }
 
 export async function POST(req: NextRequest) {
+  const ctErr = requireJsonContentType(req);
+  if (ctErr) return ctErr;
   try {
     const body = (await req.json()) as {
       text?: string;

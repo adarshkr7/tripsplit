@@ -5,7 +5,7 @@
  */
 export function sanitizeCsvCell(value: string | number | null | undefined): string {
   const raw = value == null ? '' : String(value);
-  const formulaUnsafe = /^[=+\-@\t\r]/.test(raw);
+  const formulaUnsafe = /^(?:[=+\-@\t\r]| +[=+\-@])/.test(raw);
   const safe = formulaUnsafe ? `'${raw}` : raw;
   return `"${safe.replace(/"/g, '""')}"`;
 }

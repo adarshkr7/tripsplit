@@ -2,6 +2,9 @@
 
 import { ArrowLeft, ArrowUpRight, ChevronDown, Palette } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { getAvatarGrapheme } from '@/lib/unicode';
+
+export { getAvatarGrapheme };
 
 export function ActionCircleButton({
   onClick,
@@ -151,12 +154,7 @@ export function MemberAvatar({
   const bg = AVATAR_PALETTE[index % AVATAR_PALETTE.length];
   const dims =
     size === 'sm' ? 'h-8 w-8 text-xs' : size === 'lg' ? 'h-12 w-12 text-sm' : 'h-10 w-10 text-xs';
-  const initials = name
-    .split(/\s+/)
-    .map((p) => p[0] ?? '')
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+  const initials = getAvatarGrapheme(name);
 
   return (
     <span
@@ -164,7 +162,7 @@ export function MemberAvatar({
       style={{ backgroundColor: bg }}
       aria-hidden="true"
     >
-      {initials || 'TS'}
+      {initials}
     </span>
   );
 }

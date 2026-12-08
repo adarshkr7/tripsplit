@@ -130,6 +130,30 @@ export function OverviewBento({
       ? Math.round((analysis.totalTripSpendMinor / trip.budget_minor) * 100)
       : null;
 
+  // Feature 11: Daily burn rate & end-of-trip budget projection (integer math)
+  const burnMetrics = useMemo(() => {
+    const startMs = Date.parse(`${trip.start_date}T00:00:00Z`);
+    const endMs = Date.parse(`${trip.end_date}T00:00:00Z`);
+    const totalDays =
+      Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
+        ? Math.max(1, Math.round((endMs - startMs) / 86_400_000) + 1)
+        : 1;
+    const distinctExpenseDays = new Set(expenses.map((e) => e.expense_date)).size;
+    const elapsedDays = Math.max(1, Math.min(totalDays, distinctExpenseDays || 1));
+    const dailyBurnMinor = Math.round(analysis.totalTripSpendMinor / elapsedDays);
+    const projectedTotalMinor = dailyBurnMinor * totalDays;
+    const budgetMinor = trip.budget_minor ?? 0;
+    const projectedDeltaMinor = budgetMinor > 0 ? budgetMinor - projectedTotalMinor : 0;
+    return {
+      totalDays,
+      elapsedDays,
+      dailyBurnMinor,
+      projectedTotalMinor,
+      budgetMinor,
+      projectedDeltaMinor,
+    };
+  }, [trip.start_date, trip.end_date, trip.budget_minor, expenses, analysis.totalTripSpendMinor]);
+
   const maxDaySpend = Math.max(1, ...dayTrend.map((d) => d.amountMinor));
   const safeDayIdx = Math.min(selectedDayIdx, Math.max(0, dayTrend.length - 1));
 
@@ -321,6 +345,74 @@ export function OverviewBento({
               subtext="Equalized baseline"
             />
           </div>
+        </div>
+
+        {/* Feature 11: Budget Health & Daily Burn-Rate Gauge */}
+        <div className="mt-4 rounded-[20px] bg-[#141416] p-3.5 text-white">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="font-display text-xs font-bold uppercase tracking-wider text-[#BCEBF3]">
+                BUDGET HEALTH &amp; DAILY BURN RATE
+              </span>
+              {burnMetrics.budgetMinor > 0 && (
+                <span
+                  className={`rounded-full px-2.5 py-0.5 font-mono-tech text-[10px] font-bold tabular-nums ${
+                    burnMetrics.projectedDeltaMinor >= 0
+                      ? 'bg-[#C6D3C9] text-[#141416]'
+                      : 'bg-[#FA6754] text-[#141416]'
+                  }`}
+                >
+                  {burnMetrics.projectedDeltaMinor >= 0
+                    ? `Projected under by ${formatMinorToCurrency(
+                        burnMetrics.projectedDeltaMinor,
+                        trip.base_currency
+                      )}`
+                    : `Projected over by ${formatMinorToCurrency(
+                        -burnMetrics.projectedDeltaMinor,
+                        trip.base_currency
+                      )}`}
+                </span>
+              )}
+            </div>
+            <span className="font-mono-tech text-xs tabular-nums text-[#FCD866]">
+              {formatMinorToCurrency(burnMetrics.dailyBurnMinor, trip.base_currency)}/day
+              <span className="text-[#9B9BA3]">
+                {' '}
+                · {burnMetrics.elapsedDays}/{burnMetrics.totalDays}d
+              </span>
+            </span>
+          </div>
+
+          {burnMetrics.budgetMinor > 0 ? (
+            <div className="mt-2.5">
+              <div className="mb-1 flex items-center justify-between font-mono-tech text-[11px] tabular-nums text-[#9B9BA3]">
+                <span>
+                  Spent {formatMinorToCurrency(analysis.totalTripSpendMinor, trip.base_currency)} of{' '}
+                  {formatMinorToCurrency(burnMetrics.budgetMinor, trip.base_currency)}
+                </span>
+                <span className="font-bold text-white">{budgetPct ?? 0}%</span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#2C2C30]">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    (budgetPct ?? 0) >= 95
+                      ? 'bg-[#FA6754]'
+                      : (budgetPct ?? 0) >= 75
+                      ? 'bg-[#FCD866]'
+                      : 'bg-[#BCEBF3]'
+                  }`}
+                  style={{ width: `${Math.min(100, budgetPct ?? 0)}%` }}
+                />
+              </div>
+            </div>
+          ) : (
+            <p className="mt-1.5 font-mono-tech text-[11px] tabular-nums text-[#9B9BA3]">
+              Projected {burnMetrics.totalDays}-day total at current pace:{' '}
+              <strong className="text-white">
+                {formatMinorToCurrency(burnMetrics.projectedTotalMinor, trip.base_currency)}
+              </strong>
+            </p>
+          )}
         </div>
       </section>
 
@@ -654,12 +746,14 @@ export function OverviewBento({
                 analysis.transfers.slice(0, 4).map((t) => (
                   <div
                     key={`${t.fromMemberId}-${t.toMemberId}`}
-                    className="flex items-center justify-between rounded-xl bg-[#C6D3C9]/50 px-2.5 py-1.5 font-mono-tech text-[11px] font-bold text-[#141416]"
+                    className="flex items-center justify-between gap-2 rounded-xl bg-[#C6D3C9]/50 px-2.5 py-1.5 font-mono-tech text-[11px] font-bold text-[#141416]"
                   >
-                    <span>
+                    <span className="min-w-0 truncate">
                       {t.fromName} → {t.toName}
                     </span>
-                    <span>{formatMinorToCurrency(t.amountMinor, trip.base_currency)}</span>
+                    <span className="shrink-0 tabular-nums">
+                      {formatMinorToCurrency(t.amountMinor, trip.base_currency)}
+                    </span>
                   </div>
                 ))
               )}
@@ -715,14 +809,16 @@ export function OverviewBento({
 
         {/* Quick-Action Chips */}
         <div className="mt-3 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => onOpenExpenseQuick({ openScanner: true })}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#BCEBF3] px-3.5 py-1.5 font-mono-tech text-[11px] font-semibold text-[#141416] transition hover:bg-[#D7F4F9]"
-          >
-            <Camera className="h-3.5 w-3.5" />
-            Scan bill / receipt
-          </button>
+          {trip.status === 'active' && (
+            <button
+              type="button"
+              onClick={() => onOpenExpenseQuick({ openScanner: true })}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#BCEBF3] px-3.5 py-1.5 font-mono-tech text-[11px] font-semibold text-[#141416] transition hover:bg-[#D7F4F9]"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              Scan bill / receipt
+            </button>
+          )}
 
           <button
             type="button"
@@ -735,8 +831,8 @@ export function OverviewBento({
         </div>
 
         {/* Bottom Composer Bar */}
-        <form onSubmit={handleCopilotSubmit} className="mt-3 flex items-center gap-2">
-          {trip.status === 'active' && (
+        {trip.status === 'active' ? (
+          <form onSubmit={handleCopilotSubmit} className="mt-3 flex items-center gap-2">
             <button
               type="button"
               onClick={() => onOpenExpenseQuick({})}
@@ -745,25 +841,29 @@ export function OverviewBento({
             >
               <Plus className="h-5 w-5 stroke-[2.5]" />
             </button>
-          )}
-          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-full bg-[#2C2C30] px-4 py-2">
-            <input
-              type="text"
-              value={copilotInput}
-              onChange={(e) => setCopilotInput(e.target.value)}
-              placeholder='e.g. "Riya paid 2400 for Jaipur dinner"'
-              className="min-w-0 flex-1 bg-transparent font-mono-tech text-xs text-white placeholder:text-[#9B9BA3] outline-none"
-            />
-            <button
-              type="submit"
-              disabled={copilotLoading || !copilotInput.trim()}
-              aria-label="Send NL expense draft"
-              className="text-[#BCEBF3] transition hover:text-white disabled:opacity-40"
-            >
-              <Send className="h-4 w-4" />
-            </button>
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-full bg-[#2C2C30] px-4 py-2">
+              <input
+                type="text"
+                value={copilotInput}
+                onChange={(e) => setCopilotInput(e.target.value)}
+                placeholder='e.g. "Riya paid 2400 for Jaipur dinner"'
+                className="min-w-0 flex-1 bg-transparent font-mono-tech text-xs text-white placeholder:text-[#9B9BA3] outline-none"
+              />
+              <button
+                type="submit"
+                disabled={copilotLoading || !copilotInput.trim()}
+                aria-label="Send NL expense draft"
+                className="text-[#BCEBF3] transition hover:text-white disabled:opacity-40"
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="mt-3 rounded-full border border-white/10 bg-[#161618] px-4 py-2.5 text-center font-mono-tech text-xs text-[#9B9BA3]">
+            Trip is closed — expense entry is locked while settlements remain open.
           </div>
-        </form>
+        )}
       </section>
     </div>
   );

@@ -315,9 +315,9 @@ export function DebtSimplificationGraph({
         </div>
 
         {/* Right: Exact DP Optimal Plan (Periwinkle Bento Panel) */}
-        <div className="rounded-[24px] bg-[#7B7FF6] p-3.5 text-white">
+        <div className="rounded-[24px] bg-[#7B7FF6] p-3.5 text-[#141416]">
           <div className="mb-1.5 flex items-center justify-between px-1">
-            <h3 className="font-display text-xs font-bold uppercase tracking-wider text-white">
+            <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#141416]">
               AFTER: EXACT DP PLAN ({transfers.length})
             </h3>
             <span className="rounded-full bg-[#C6D3C9] px-2.5 py-0.5 font-mono-tech text-[10px] font-bold text-[#141416]">

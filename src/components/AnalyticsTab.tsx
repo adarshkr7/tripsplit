@@ -2,19 +2,23 @@
 
 import {
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
   Check,
   CheckCircle2,
   Download,
   Lock,
+  Mail,
   Printer,
   RotateCcw,
   Share2,
+  ShieldCheck,
   Sparkles,
   Table2,
   Wand2,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import { useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -40,14 +44,19 @@ const UpiSettlementDrawer = dynamic(
 import {
   computeCategoryBreakdown,
   computeDaySpendingTrend,
+  computeMemberAuditBreakdown,
   computeStopSpending,
 } from '@/lib/finance/analytics';
 import { buildCsvDocument } from '@/lib/finance/csv';
+import { computeLedgerHash } from '@/lib/finance/ledgerHash';
 import { formatMinorToCurrency } from '@/lib/finance/splitter';
 import type { SettlementAnalysis, TransferInstruction } from '@/lib/finance/types';
 import { getAuthHeaders } from '@/lib/supabase/client';
 import type {
   Expense,
+  ExpenseSplit,
+  ExpenseSplitAdjustment,
+  ReconciliationEvent,
   RouteStop,
   SettlementRecord,
   Trip,
@@ -59,6 +68,9 @@ interface AnalyticsTabProps {
   members: TripMember[];
   stops: RouteStop[];
   expenses: Expense[];
+  splits?: ExpenseSplit[];
+  adjustments?: ExpenseSplitAdjustment[];
+  reconciliationEvents?: ReconciliationEvent[];
   settlements: SettlementRecord[];
   analysis: SettlementAnalysis;
   isAdmin: boolean;
@@ -78,7 +90,7 @@ const CARD_TONES = [
   { bg: 'bg-[#FA6754]', text: 'text-[#141416]', pill: 'bg-[#141416] text-white' },
   { bg: 'bg-[#FCD866]', text: 'text-[#141416]', pill: 'bg-[#141416] text-white' },
   { bg: 'bg-[#BCEBF3]', text: 'text-[#141416]', pill: 'bg-[#141416] text-white' },
-  { bg: 'bg-[#7B7FF6]', text: 'text-white', pill: 'bg-white text-[#141416]' },
+  { bg: 'bg-[#7B7FF6]', text: 'text-[#141416]', pill: 'bg-[#141416] text-white' },
 ];
 
 export function AnalyticsTab({
@@ -86,6 +98,9 @@ export function AnalyticsTab({
   members,
   stops,
   expenses,
+  splits = [],
+  adjustments = [],
+  reconciliationEvents = [],
   settlements,
   analysis,
   isAdmin,
@@ -98,9 +113,21 @@ export function AnalyticsTab({
   const [recapLoading, setRecapLoading] = useState(false);
   const [copiedRecap, setCopiedRecap] = useState(false);
   const [tableViews, setTableViews] = useState<Record<string, boolean>>({});
+  const [expandPaidConsumed, setExpandPaidConsumed] = useState<Record<string, boolean>>({});
+  const [ledgerHash, setLedgerHash] = useState<string | null>(null);
+  const [ledgerHashLoading, setLedgerHashLoading] = useState(false);
+  const [copiedHash, setCopiedHash] = useState(false);
+  const [emailSending, setEmailSending] = useState(false);
+  const [emailNotice, setEmailNotice] = useState<string | null>(null);
 
   const toggleTableView = (key: string) =>
     setTableViews((prev) => ({ ...prev, [key]: !prev[key] }));
+
+  const toggleExpand = (memberId: string) =>
+    setExpandPaidConsumed((prev) => ({ ...prev, [memberId]: !prev[memberId] }));
+
+  const settledCount = settlements.filter((s) => s.status === 'paid').length;
+  const plannedCount = analysis.transfers.length;
 
   const categoryData = useMemo(
     () =>
@@ -143,7 +170,82 @@ export function AnalyticsTab({
     .slice()
     .sort((a, b) => b.expensePaidMinor - a.expensePaidMinor)[0];
   const savedTransfers = Math.max(0, analysis.rawDebtCount - analysis.transfers.length);
-  const memberMap = new Map(members.map((m) => [m.id, m]));
+  const memberMap = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
+  const stopMap = useMemo(() => new Map(stops.map((s) => [s.id, s])), [stops]);
+  const expenseMap = useMemo(() => new Map(expenses.map((e) => [e.id, e])), [expenses]);
+
+  // Feature 15: Tamper-evident ledger integrity checksum (SHA-256).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setLedgerHashLoading(true);
+      try {
+        const hash = await computeLedgerHash({
+          expenses: expenses.map((e) => ({
+            id: e.id,
+            title: e.title,
+            category: e.category,
+            expense_date: e.expense_date,
+            amount_minor: e.amount_minor,
+            original_currency: e.original_currency,
+            original_amount_minor: e.original_amount_minor,
+            fx_rate: e.fx_rate,
+          })),
+          splits: splits.map((s) => ({
+            expense_id: s.expense_id,
+            member_id: s.member_id,
+            share_minor: s.share_minor,
+            override_reason: s.override_reason,
+          })),
+          adjustments: adjustments.map((a) => ({
+            id: a.id,
+            expense_id: a.expense_id,
+            member_id: a.member_id,
+            delta_minor: a.delta_minor,
+          })),
+          settlements: settlements.map((s) => ({
+            id: s.id,
+            from_member_id: s.from_member_id,
+            to_member_id: s.to_member_id,
+            amount_minor: s.amount_minor,
+            status: s.status,
+          })),
+        });
+        if (!cancelled && hash) setLedgerHash(hash.hash);
+      } finally {
+        if (!cancelled) setLedgerHashLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [expenses, splits, adjustments, settlements]);
+
+  async function handleSendEmail() {
+    setEmailSending(true);
+    setEmailNotice(null);
+    try {
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch('/api/settlement-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({ tripId: trip.id }),
+      });
+      const data = await res.json();
+      if (data.mailto) {
+        window.open(data.mailto, '_blank');
+        setEmailNotice('Opened email client with deterministic settlement summary.');
+      } else if (res.ok && data.sent) {
+        setEmailNotice('Settlement summary emailed via Resend!');
+      } else {
+        setEmailNotice(data.error ?? 'Could not send email summary.');
+      }
+    } catch {
+      setEmailNotice('Unable to reach email service right now.');
+    } finally {
+      setEmailSending(false);
+    }
+  }
 
   function copyWhatsAppSummary() {
     const lines = [
@@ -268,7 +370,7 @@ export function AnalyticsTab({
             type="button"
             onClick={handleGenerateRecap}
             disabled={recapLoading}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#7B7FF6] px-4 py-2 font-display text-xs font-bold uppercase text-white transition hover:opacity-90 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#7B7FF6] px-4 py-2 font-display text-xs font-bold uppercase text-[#141416] transition hover:opacity-90 disabled:opacity-50"
           >
             <Wand2 className="h-3.5 w-3.5" />
             {recapLoading ? 'Summarizing...' : 'AI Trip Recap'}
@@ -301,6 +403,46 @@ export function AnalyticsTab({
             PDF
           </button>
 
+          {/* Feature 14: One-click email settlement summary */}
+          <button
+            type="button"
+            onClick={handleSendEmail}
+            disabled={emailSending}
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 font-display text-xs font-bold uppercase transition disabled:opacity-50 ${
+              emailSending ? 'bg-[#9B9BA3]' : 'bg-[#BCEBF3] text-[#141416] hover:bg-white'
+            }`}
+          >
+            {emailSending ? (
+              <Mail className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Mail className="h-3.5 w-3.5" />
+            )}
+            {emailSending ? 'Sending...' : 'Email Settlement'}
+          </button>
+
+          {/* Feature 15: Tamper-evident ledger hash badge (copyable) */}
+          <button
+            type="button"
+            disabled={ledgerHashLoading || !ledgerHash}
+            onClick={() => {
+              if (!ledgerHash || typeof navigator === 'undefined') return;
+              navigator.clipboard.writeText(ledgerHash);
+              setCopiedHash(true);
+              setTimeout(() => setCopiedHash(false), 1800);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#2C2C30] px-3.5 py-2 font-mono-tech text-xs font-semibold text-white transition hover:bg-[#3A3A3F] disabled:opacity-50"
+            title={ledgerHash ? `Ledger SHA-256: ${ledgerHash} (click to copy)` : 'Computing ledger hash...'}
+          >
+            {copiedHash ? (
+              <Check className="h-3.5 w-3.5 text-[#C6D3C9]" />
+            ) : (
+              <ShieldCheck className={`h-3.5 w-3.5 ${ledgerHashLoading ? 'animate-spin' : 'text-[#BCEBF3]'}`} />
+            )}
+            <span className="max-w-36 truncate font-mono-tech text-[10px] tabular-nums">
+              {copiedHash ? 'Hash Copied' : ledgerHash ? `SHA-256 ${ledgerHash.slice(0, 12)}…` : '—'}
+            </span>
+          </button>
+
           {isAdmin &&
             (trip.status === 'active' ? (
               <button
@@ -322,6 +464,9 @@ export function AnalyticsTab({
               </button>
             ))}
         </div>
+        {emailNotice && (
+          <p className="mt-2.5 w-full font-mono-tech text-xs text-[#BCEBF3]">{emailNotice}</p>
+        )}
       </div>
 
       {/* Shareable AI Trip Story Recap */}
@@ -392,20 +537,23 @@ export function AnalyticsTab({
           </p>
         </div>
 
-        <div className="min-w-0 rounded-[22px] bg-[#7B7FF6] p-3.5 text-white sm:rounded-[28px] sm:p-5">
-          <p className="flex items-center gap-1 font-display text-[10px] font-bold uppercase tracking-wider text-white/85 sm:text-xs">
+        <div className="min-w-0 rounded-[22px] bg-[#7B7FF6] p-3.5 text-[#141416] sm:rounded-[28px] sm:p-5">
+          <p className="flex items-center gap-1 font-display text-[10px] font-bold uppercase tracking-wider text-[#141416]/85 sm:text-xs">
             <Sparkles className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
             DEBT PROOF
           </p>
           <p className="mt-1.5 font-display text-xl font-bold tabular-nums tracking-[-0.02em] sm:mt-2 sm:text-3xl">
             {analysis.transfers.length} transfers
           </p>
-          <p className="mt-1 font-mono-tech text-[11px] text-white/85 sm:text-xs">
+          <p className="mt-1 font-mono-tech text-[11px] text-[#141416]/85 sm:text-xs">
             {savedTransfers > 0
               ? `${analysis.rawDebtCount} → ${analysis.transfers.length} (${savedTransfers} saved)`
               : `Optimal (${analysis.kActiveMembers}−${analysis.kSubgroups})`}
           </p>
         </div>
+        {emailNotice && (
+          <p className="mt-2.5 w-full font-mono-tech text-xs text-[#BCEBF3]">{emailNotice}</p>
+        )}
       </div>
 
       {/* Interactive Before vs After Debt Simplification SVG Graph */}
@@ -441,6 +589,71 @@ export function AnalyticsTab({
             <span className="rounded-full bg-[#C6D3C9] px-3 py-1 font-mono-tech text-xs font-bold text-[#141416]">
               {analysis.rawDebtCount} raw debts → {analysis.transfers.length} transfers
             </span>
+          )}
+        </div>
+
+        {/* Feature 12: Settlement progress bar & open-settlement checklist */}
+        <div className="mt-5 rounded-[24px] border border-white/10 bg-[#222225] p-4 text-white">
+          <div className="flex items-center justify-between gap-3 mb-2.5">
+            <div>
+              <p className="font-display text-sm font-bold uppercase tracking-wider">
+                SETTLEMENT PROGRESS
+              </p>
+              <p className="font-mono-tech text-[11px] text-[#9B9BA3]">
+                {plannedCount === 0
+                  ? 'No planned transfers'
+                  : `${settledCount} of ${plannedCount} planned transfers settled`}
+              </p>
+            </div>
+            <span className="font-display text-lg font-bold tabular-nums">
+              {plannedCount === 0 ? '—' : Math.round((settledCount / plannedCount) * 100)}%
+            </span>
+          </div>
+          <div className="w-full bg-[#3A3A3F] rounded-full h-3">
+            <div
+              className="bg-[#FA6754] rounded-full h-3 transition-all duration-500"
+              style={{ width: plannedCount === 0 ? 0 : (settledCount / plannedCount) * 100 }}
+            ></div>
+          </div>
+          {plannedCount > 0 && (
+            <div className="mt-3 space-y-1.5">
+              {analysis.transfers.map((t) => {
+                const settled = settlements.some(
+                  (s) =>
+                    s.from_member_id === t.fromMemberId &&
+                    s.to_member_id === t.toMemberId &&
+                    s.amount_minor === t.amountMinor &&
+                    s.status === 'paid'
+                );
+                return (
+                  <div
+                    key={`${t.fromMemberId}-${t.toMemberId}-${t.amountMinor}`}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#161618]/50 p-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2 font-mono-tech text-xs">
+                      <span className="truncate font-semibold">{t.fromName}</span>
+                      <ArrowRight className="h-3 w-3 shrink-0 text-[#9B9BA3]" />
+                      <span className="truncate">{t.toName}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="font-mono-tech text-xs font-bold tabular-nums text-[#BCEBF3]">
+                        {formatMinorToCurrency(t.amountMinor, trip.base_currency)}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono-tech text-[10px] ${
+                          settled
+                            ? 'bg-[#C6D3C9] text-[#141416]'
+                            : 'bg-[#9B9BA3] text-white'
+                        }`}
+                      >
+                        {settled ? <Check className="h-2.5 w-2.5" /> : 'Pending'}
+                        {settled ? 'Settled' : 'Open'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
 
@@ -517,6 +730,16 @@ export function AnalyticsTab({
             </div>
           </div>
         )}
+
+        {ledgerHash && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#161618] px-4 py-2.5 font-mono-tech text-[11px] text-[#9B9BA3]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#BCEBF3]">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Ledger Integrity SHA-256
+            </span>
+            <span className="break-all tabular-nums text-white/90">{ledgerHash}</span>
+          </div>
+        )}
       </section>
 
       {/* Paid vs Consumed Table */}
@@ -535,31 +758,145 @@ export function AnalyticsTab({
               </tr>
             </thead>
             <tbody className="divide-y divide-white/10">
-              {analysis.balances.map((b) => (
-                <tr key={b.memberId}>
-                  <td className="py-3 pr-3 font-display text-sm font-bold text-white">
-                    {b.displayName}
-                  </td>
-                  <td className="py-3 pr-3 tabular-nums text-white/90">
-                    {formatMinorToCurrency(b.expensePaidMinor, trip.base_currency)}
-                  </td>
-                  <td className="py-3 pr-3 tabular-nums text-white/90">
-                    {formatMinorToCurrency(b.expenseConsumedMinor, trip.base_currency)}
-                  </td>
-                  <td
-                    className={`py-3 font-bold tabular-nums ${
-                      b.netMinor > 0
-                        ? 'text-[#BCEBF3]'
-                        : b.netMinor < 0
-                        ? 'text-[#FA6754]'
-                        : 'text-[#9B9BA3]'
-                    }`}
-                  >
-                    {b.netMinor > 0 ? '+' : ''}
-                    {formatMinorToCurrency(b.netMinor, trip.base_currency)}
-                  </td>
-                </tr>
-              ))}
+              {analysis.balances.map((b) => {
+                const isExpanded = Boolean(expandPaidConsumed[b.memberId]);
+                const audit = isExpanded
+                  ? computeMemberAuditBreakdown(
+                      b.memberId,
+                      members,
+                      expenses,
+                      splits,
+                      adjustments,
+                      settlements,
+                      reconciliationEvents,
+                      trip.start_date
+                    )
+                  : null;
+                return (
+                  <Fragment key={b.memberId}>
+                    <tr>
+                      <td className="py-3 pr-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleExpand(b.memberId)}
+                          aria-expanded={isExpanded}
+                          aria-controls={`paidconsumed-${b.memberId}`}
+                          className="flex items-center gap-2 font-display text-sm font-bold text-white hover:text-[#BCEBF3]"
+                        >
+                          {b.displayName}
+                          {isExpanded ? (
+                            <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                        </button>
+                      </td>
+                      <td className="py-3 pr-3 tabular-nums text-white/90">
+                        {formatMinorToCurrency(b.expensePaidMinor, trip.base_currency)}
+                      </td>
+                      <td className="py-3 pr-3 tabular-nums text-white/90">
+                        {formatMinorToCurrency(b.expenseConsumedMinor, trip.base_currency)}
+                      </td>
+                      <td
+                        className={`py-3 font-bold tabular-nums ${
+                          b.netMinor > 0
+                            ? 'text-[#BCEBF3]'
+                            : b.netMinor < 0
+                            ? 'text-[#FA6754]'
+                            : 'text-[#9B9BA3]'
+                        }`}
+                      >
+                        {b.netMinor > 0 ? '+' : ''}
+                        {formatMinorToCurrency(b.netMinor, trip.base_currency)}
+                      </td>
+                    </tr>
+                    {isExpanded && audit && (
+                      <tr id={`paidconsumed-${b.memberId}`} className="bg-[#161618]">
+                        <td colSpan={4} className="p-3">
+                          {audit.included.length === 0 ? (
+                            <p className="font-mono-tech text-[11px] text-[#9B9BA3]">
+                              No contributing expense line items for {b.displayName}.
+                            </p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {audit.included.map((item) => {
+                                const expObj = expenseMap.get(item.expenseId);
+                                const stopObj = expObj?.stop_id ? stopMap.get(expObj.stop_id) : null;
+                                const isForeign =
+                                  expObj &&
+                                  expObj.original_currency.toUpperCase() !==
+                                    trip.base_currency.toUpperCase();
+                                return (
+                                  <div
+                                    key={item.expenseId}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#222225] px-3 py-2 text-[11px]"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="font-display font-bold text-white">
+                                          {item.title}
+                                        </span>
+                                        <span className="text-[#9B9BA3]">{item.date}</span>
+                                        {stopObj && (
+                                          <span className="rounded-full bg-[#2C2C30] px-2 py-0.5 text-[10px] text-[#BCEBF3]">
+                                            {stopObj.name}
+                                          </span>
+                                        )}
+                                        {item.overrideReason && (
+                                          <span className="rounded-full bg-[#FCD866] px-2 py-0.5 text-[10px] font-bold text-[#141416]">
+                                            Admin Override
+                                          </span>
+                                        )}
+                                        {item.adjustmentDeltaMinor !== 0 && (
+                                          <span className="rounded-full bg-[#7B7FF6] px-2 py-0.5 text-[10px] font-bold text-[#141416]">
+                                            Adj {item.adjustmentDeltaMinor > 0 ? '+' : ''}
+                                            {formatMinorToCurrency(
+                                              item.adjustmentDeltaMinor,
+                                              trip.base_currency
+                                            )}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="mt-0.5 text-[#9B9BA3]">
+                                        Paid by {item.paidByName} · Bill:{' '}
+                                        {formatMinorToCurrency(item.totalMinor, trip.base_currency)}
+                                        {isForeign && expObj
+                                          ? ` (${formatMinorToCurrency(
+                                              expObj.original_amount_minor,
+                                              expObj.original_currency
+                                            )})`
+                                          : ''}
+                                        {' · '}Share:{' '}
+                                        {formatMinorToCurrency(
+                                          item.effectiveShareMinor,
+                                          trip.base_currency
+                                        )}
+                                      </p>
+                                    </div>
+                                    <span
+                                      className={`font-bold tabular-nums ${
+                                        item.netEffectMinor >= 0
+                                          ? 'text-[#BCEBF3]'
+                                          : 'text-[#FA6754]'
+                                      }`}
+                                    >
+                                      {item.netEffectMinor >= 0 ? '+' : ''}
+                                      {formatMinorToCurrency(
+                                        item.netEffectMinor,
+                                        trip.base_currency
+                                      )}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>

@@ -267,19 +267,19 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="rounded-[22px] bg-[#7B7FF6] p-3.5 text-white sm:rounded-[28px] sm:p-5">
+            <div className="rounded-[22px] bg-[#7B7FF6] p-3.5 text-[#141416] sm:rounded-[28px] sm:p-5">
               <div className="flex items-center justify-between gap-1">
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#141416] sm:h-10 sm:w-10">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#141416] text-white sm:h-10 sm:w-10">
                   <Users className="h-4 w-4 sm:h-5 sm:w-5" />
                 </span>
-                <span className="hidden rounded-full bg-[#9699FA] px-2.5 py-0.5 font-mono-tech text-[10px] font-bold sm:inline-block">
+                <span className="hidden rounded-full bg-[#141416] px-2.5 py-0.5 font-mono-tech text-[10px] font-bold text-white sm:inline-block">
                   DAY-4 SHIELD
                 </span>
               </div>
               <h2 className="mt-3 font-display text-sm font-bold uppercase sm:mt-4 sm:text-base">
                 LATE-JOINER FAIRNESS
               </h2>
-              <p className="mt-1 font-mono-tech text-[11px] leading-snug text-white/85 sm:text-xs">
+              <p className="mt-1 font-mono-tech text-[11px] leading-snug text-[#141416]/90 sm:text-xs">
                 Day-4 joiners &amp; early leavers stay shielded automatically.
               </p>
             </div>
