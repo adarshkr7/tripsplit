@@ -5,6 +5,33 @@ import { useEffect, useRef, useState } from 'react';
 import { TRAVEL_MODE_CONFIG } from '@/lib/finance/haversine';
 import type { RouteLeg, RouteStop } from '@/types/trip';
 
+const SATELLITE_STYLE: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    'esri-satellite': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
+    },
+    'esri-labels': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+    },
+  },
+  layers: [
+    { id: 'esri-satellite-layer', type: 'raster', source: 'esri-satellite' },
+    { id: 'esri-labels-layer', type: 'raster', source: 'esri-labels' },
+  ],
+};
+
 function escapeHtml(text: string): string {
   return text
     .replaceAll('&', '&amp;')
@@ -43,7 +70,7 @@ export function RouteMap({
 
       const map = new maplibregl.Map({
         container: containerRef.current,
-        style: 'https://tiles.openfreemap.org/styles/liberty',
+        style: SATELLITE_STYLE,
         center: [75.7873, 26.9124], // Default Rajasthan center
         zoom: 5,
       });
@@ -100,7 +127,7 @@ export function RouteMap({
 
       const badge = document.createElement('span');
       const isHighlight = index === 1 || index === 0;
-      badge.className = `flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#141416] text-xs font-bold transition-transform duration-150 hover:scale-110 ${
+      badge.className = `flex h-7 w-7 items-center justify-center rounded-full border-2 border-white shadow-md text-xs font-bold transition-transform duration-150 hover:scale-110 ${
         isHighlight ? 'bg-[#FA6754] text-[#141416]' : 'bg-[#141416] text-white'
       }`;
       badge.textContent = String(index + 1);
@@ -204,8 +231,8 @@ export function RouteMap({
         },
         paint: {
           'line-color': cfg.color,
-          'line-width': 3.5,
-          'line-opacity': 0.85,
+          'line-width': 4,
+          'line-opacity': 0.95,
           ...(cfg.dashed ? { 'line-dasharray': [2, 2] } : {}),
         },
       });
