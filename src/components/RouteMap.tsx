@@ -9,10 +9,17 @@ interface RouteMapProps {
   stops: RouteStop[];
   legs: RouteLeg[];
   spendByStop?: Record<string, string>;
+  compact?: boolean;
   onSelectStop?: (stopId: string) => void;
 }
 
-export function RouteMap({ stops, legs, spendByStop = {}, onSelectStop }: RouteMapProps) {
+export function RouteMap({
+  stops,
+  legs,
+  spendByStop = {},
+  compact = false,
+  onSelectStop,
+}: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
@@ -23,6 +30,9 @@ export function RouteMap({ stops, legs, spendByStop = {}, onSelectStop }: RouteM
     if (!containerRef.current || mapRef.current) return;
 
     try {
+      // Serve MapLibre's self-contained worker bundle from same-origin /public so Next.js 16 Turbopack never resolves broken chunk-relative worker URLs
+      maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
+
       const map = new maplibregl.Map({
         container: containerRef.current,
         style: 'https://tiles.openfreemap.org/styles/liberty',
@@ -70,16 +80,23 @@ export function RouteMap({ stops, legs, spendByStop = {}, onSelectStop }: RouteM
     const stopMap = new Map(stops.map((s) => [s.id, s]));
     const geocodedStops = stops.filter((s) => s.lat != null && s.lng != null);
 
-    // Render numbered stop markers
+    // Render numbered stop markers (keep MapLibre's root element free of CSS transform overrides)
     stops.forEach((stop, index) => {
       if (stop.lat == null || stop.lng == null) return;
-      const el = document.createElement('button');
-      el.type = 'button';
-      el.className =
-        'flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-indigo-600 text-xs font-bold text-white shadow-md transition hover:scale-110';
-      el.textContent = String(index + 1);
-      el.title = stop.name;
-      el.onclick = () => onSelectStop?.(stop.id);
+      const wrapper = document.createElement('button');
+      wrapper.type = 'button';
+      wrapper.className = 'flex h-8 w-8 cursor-pointer items-center justify-center bg-transparent p-0 focus:outline-none';
+      wrapper.title = stop.name;
+      wrapper.setAttribute('aria-label', `${index + 1}. ${stop.name}`);
+      wrapper.onclick = () => onSelectStop?.(stop.id);
+
+      const badge = document.createElement('span');
+      const isHighlight = index === 1 || index === 0;
+      badge.className = `flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#141416] text-xs font-bold transition-transform duration-150 hover:scale-110 ${
+        isHighlight ? 'bg-[#FA6754] text-[#141416]' : 'bg-[#141416] text-white'
+      }`;
+      badge.textContent = String(index + 1);
+      wrapper.appendChild(badge);
 
       const spendLabel = spendByStop[stop.id];
       const popup = new maplibregl.Popup({ offset: 18 }).setHTML(
@@ -92,7 +109,7 @@ export function RouteMap({ stops, legs, spendByStop = {}, onSelectStop }: RouteM
         }</div>`
       );
 
-      const marker = new maplibregl.Marker({ element: el })
+      const marker = new maplibregl.Marker({ element: wrapper })
         .setLngLat([stop.lng, stop.lat])
         .setPopup(popup)
         .addTo(map);
@@ -184,38 +201,44 @@ export function RouteMap({ stops, legs, spendByStop = {}, onSelectStop }: RouteM
   const geocodedCount = stops.filter((s) => s.lat != null && s.lng != null).length;
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-xs">
-      <div ref={containerRef} className="h-64 w-full sm:h-80" />
+    <div
+      className={`relative overflow-hidden border border-[#141416]/15 bg-[#D7F4F9] ${
+        compact ? 'rounded-[20px]' : 'rounded-[24px] border-white/10 bg-[#222225]'
+      }`}
+    >
+      <div ref={containerRef} className={compact ? 'h-40 w-full sm:h-44' : 'h-52 w-full sm:h-80'} />
 
       {geocodedCount < 2 && (
-        <div className="pointer-events-none absolute inset-x-3 bottom-3 rounded-xl bg-white/90 px-3 py-2 text-xs text-slate-600 shadow-xs backdrop-blur-xs">
-          Pick stop suggestions from search to plot coordinates and route legs on the map.
+        <div className="pointer-events-none absolute inset-x-3 bottom-3 rounded-xl bg-[#141416]/85 px-3 py-2 font-mono-tech text-[11px] text-white backdrop-blur-xs">
+          Pick stop suggestions from search to plot coordinates and route legs.
         </div>
       )}
 
       {mapError && geocodedCount >= 2 && (
-        <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-amber-50/95 px-2.5 py-1 text-xs font-medium text-amber-800 shadow-xs">
-          Map tiles offline — route order & Haversine ETAs remain active
+        <div className="pointer-events-none absolute left-3 top-3 rounded-full bg-[#FCD866] px-2.5 py-1 font-mono-tech text-[10px] font-semibold text-[#141416]">
+          Map tiles offline — Haversine ETAs active
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-600">
-        {(['train', 'car', 'bus', 'bike', 'flight', 'walking'] as const).map((mode) => {
-          const cfg = TRAVEL_MODE_CONFIG[mode];
-          return (
-            <span key={mode} className="inline-flex items-center gap-1.5">
-              <span
-                className="inline-block h-1 w-4 rounded-full"
-                style={{
-                  backgroundColor: cfg.color,
-                  borderBottom: cfg.dashed ? `2px dashed ${cfg.color}` : undefined,
-                }}
-              />
-              {cfg.label}
-            </span>
-          );
-        })}
-      </div>
+      {!compact && (
+        <div className="flex flex-wrap items-center gap-3 border-t border-white/10 bg-[#222225] px-4 py-2.5 font-mono-tech text-[11px] text-[#9B9BA3]">
+          {(['train', 'car', 'bus', 'bike', 'flight', 'walking'] as const).map((mode) => {
+            const cfg = TRAVEL_MODE_CONFIG[mode];
+            return (
+              <span key={mode} className="inline-flex items-center gap-1.5">
+                <span
+                  className="inline-block h-1.5 w-4 rounded-full"
+                  style={{
+                    backgroundColor: cfg.color,
+                    borderBottom: cfg.dashed ? `2px dashed ${cfg.color}` : undefined,
+                  }}
+                />
+                {cfg.label}
+              </span>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

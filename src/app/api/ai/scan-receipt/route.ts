@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { getGeminiCandidateModels } from '@/lib/ai/gemini';
 import { guardAuthenticatedAiRoute } from '@/lib/security/apiGuard';
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024; // 4 MB
@@ -100,7 +101,7 @@ export async function POST(req: NextRequest) {
     const ai = new GoogleGenAI({ apiKey });
     const base64 = buffer.toString('base64');
 
-    for (const model of ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite']) {
+    for (const model of getGeminiCandidateModels()) {
       try {
         const response = await ai.models.generateContent({
           model,

@@ -41,26 +41,37 @@ async function main() {
     });
     const page = await context.newPage();
 
-    // 1. Hero + Demo CTA
+    // 1. Hero Bento + Demo CTA
     await page.goto(BASE_URL, { waitUntil: 'networkidle' });
     await page.screenshot({ path: path.join(OUT_DIR, 'hero-demo.png') });
 
-    // 2. Launch Rajasthan Demo -> Route & Map
+    // 2. Launch Rajasthan Demo -> Desktop 6-Card Overview Bento
     await page.getByRole('button', { name: /Try Pre-Filled Rajasthan Demo/i }).click();
     await page.waitForURL(/\/trip\/.+/, { timeout: 20000 });
     await page.waitForTimeout(2200);
+    await page.screenshot({ path: path.join(OUT_DIR, 'overview-bento.png') });
+
+    // 2b. Toggle Sage Presentation Frame on Overview Bento for showcase
+    await page.getByRole('button', { name: /Switch to sage presentation frame/i }).click();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(OUT_DIR, 'overview-sage.png') });
+    await page.getByRole('button', { name: /Switch to dark presentation frame/i }).click();
+
+    // 3. Route & Map tab
+    await page.getByRole('tab', { name: 'Route & Map' }).first().click();
+    await page.waitForTimeout(1600);
     await page.screenshot({ path: path.join(OUT_DIR, 'route-map.png') });
 
-    // 3. Balance Time Slider + Neha's "Why do I owe this?" Audit Drawer
-    await page.getByRole('button', { name: /Expenses/i }).click();
-    await page.waitForTimeout(500);
+    // 4. Expenses tab + Balance Time Slider + Neha's "Why do I owe this?" Audit Drawer
+    await page.getByRole('tab', { name: 'Expenses' }).first().click();
+    await page.waitForTimeout(600);
     await page.locator('#main-content button').filter({ hasText: 'Neha' }).filter({ hasText: 'Paid' }).first().click();
     await page.waitForTimeout(500);
     await page.screenshot({ path: path.join(OUT_DIR, 'balance-slider-why.png') });
     await page.getByLabel('Close audit drawer').click();
 
-    // 4. Before/After Debt Graph + Triple-Mode UPI QR Drawer
-    await page.getByRole('button', { name: /Settlement & Charts/i }).click();
+    // 5. Settlement & Charts tab -> Debt Graph + Triple-Mode UPI QR Drawer
+    await page.getByRole('tab', { name: 'Settlement & Charts' }).first().click();
     await page.waitForTimeout(700);
     await page.getByRole('button', { name: /Settle \/ QR/i }).first().click();
     await page.waitForTimeout(600);
@@ -68,21 +79,19 @@ async function main() {
     await page.getByLabel('Close UPI drawer').click();
     await page.waitForTimeout(300);
 
-    // 5. Analytics Charts in Dark Mode
-    await page.getByRole('button', { name: /Switch to dark theme/i }).click();
-    await page.evaluate(() => window.scrollTo(0, 720));
+    // 6. Analytics Charts
+    await page.evaluate(() => window.scrollTo(0, 820));
     await page.waitForTimeout(600);
     await page.screenshot({ path: path.join(OUT_DIR, 'analytics-dark.png') });
 
-    // 6. Mobile 375x812 Viewport
-    await page.getByRole('button', { name: /Switch to light theme/i }).click();
+    // 7. Mobile 375x812 Viewport (Overview + Floating Bottom Pill Nav)
     await page.setViewportSize({ width: 375, height: 812 });
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.getByRole('button', { name: /Route & Map/i }).click();
-    await page.waitForTimeout(800);
+    await page.getByRole('tab', { name: 'Overview' }).last().click();
+    await page.waitForTimeout(900);
     await page.screenshot({ path: path.join(OUT_DIR, 'mobile-view.png') });
 
-    console.log('Captured all 6 screenshots into docs/screenshots/');
+    console.log('Captured updated screenshots into docs/screenshots/');
   } finally {
     await browser.close();
     if (serverProc && !serverProc.killed) {

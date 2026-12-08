@@ -3,19 +3,23 @@
 import {
   ArrowRight,
   Calendar,
-  Compass,
   MapPin,
   Plus,
   ShieldCheck,
-  Sparkles,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { TravelersHero } from '@/components/illustrations/TravelersHero';
+import { TripModeArt } from '@/components/illustrations/TripModeArt';
+import { TripSplitLogo } from '@/components/illustrations/TripSplitLogo';
 import { PlaceAutocomplete, type PlaceSelection } from '@/components/PlaceAutocomplete';
-import { ThemeToggle } from '@/components/ThemeToggle';
+import { ActionCircleButton, PresentationFrameToggle } from '@/components/ui/Primitives';
+import { useDialogA11y } from '@/hooks/useDialogA11y';
+import { addLocalDaysIso, getLocalIsoDate } from '@/lib/date';
 import { parseCurrencyToMinor } from '@/lib/finance/splitter';
 import type { TravelMode } from '@/lib/finance/types';
 import { createClient, ensureAnonymousSession, getSupabaseConfig } from '@/lib/supabase/client';
@@ -31,18 +35,22 @@ export default function HomePage() {
   const [showCreate, setShowCreate] = useState(false);
   const [creating, setCreating] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [sageFrame, setSageFrame] = useState(false);
 
-  // Create Trip Form State
   const [name, setName] = useState('');
   const [origin, setOrigin] = useState<PlaceSelection>({ name: '', lat: null, lng: null });
   const [destination, setDestination] = useState<PlaceSelection>({ name: '', lat: null, lng: null });
-  const [startDate, setStartDate] = useState('2026-12-08');
-  const [endDate, setEndDate] = useState('2026-12-12');
+  const [startDate, setStartDate] = useState(() => getLocalIsoDate());
+  const [endDate, setEndDate] = useState(() => addLocalDaysIso(new Date(), 4));
+  const createDialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(showCreate, createDialogRef, () => setShowCreate(false));
   const [currency, setCurrency] = useState('INR');
   const [budget, setBudget] = useState('');
   const [creatorName, setCreatorName] = useState('');
   const [creatorUpi, setCreatorUpi] = useState('');
   const [initialMode, setInitialMode] = useState<TravelMode>('train');
+
+  // Esc, focus trap & return focus handled cleanly by useDialogA11y
 
   useEffect(() => {
     if (!isConfigured) return;
@@ -132,226 +140,328 @@ export default function HomePage() {
   }
 
   return (
-    <main className="min-h-screen bg-gradient-to-b from-indigo-50/70 via-slate-50 to-white dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
-      <header className="border-b border-slate-200/80 bg-white/80 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/80">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
+    <div
+      className={`min-h-screen transition-colors ${
+        sageFrame ? 'bg-[#C6D3C9] p-0 sm:p-5 lg:p-8' : 'bg-[#161618] p-0 sm:p-4 lg:p-6'
+      }`}
+    >
+      <main className="mx-auto max-w-[1360px] bg-[#161618] p-3.5 text-white sm:rounded-[32px] sm:border sm:border-white/10 sm:p-6 lg:p-8">
+        {/* Top Bar */}
+        <header className="flex items-center justify-between gap-3 pb-4 sm:pb-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
-              <Compass className="h-5 w-5" />
-            </div>
-            <div>
-              <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-                TripSplit
-              </span>
-              <span className="ml-2 hidden rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 sm:inline-block">
-                Real-Time Multi-Stop Planner
-              </span>
-            </div>
+            <TripSplitLogo size={38} showWordmark />
+            <span className="hidden rounded-full bg-[#222225] px-3 py-1 font-mono-tech text-[11px] text-[#BCEBF3] md:inline-block">
+              Real-Time Multi-Stop Planner
+            </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <ThemeToggle />
+          <div className="flex items-center gap-2.5">
+            <PresentationFrameToggle
+              sageFrame={sageFrame}
+              onToggle={() => setSageFrame((v) => !v)}
+            />
             <button
               type="button"
               onClick={() => setShowCreate(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#FA6754] px-4 py-2.5 text-xs font-bold text-[#141416] transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#BCEBF3]"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4 stroke-[2.5]" />
               New Trip
             </button>
           </div>
-        </div>
-      </header>
+        </header>
 
-      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 sm:py-14">
         {!isConfigured && (
-          <div className="mb-8 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-            <p className="font-semibold">Supabase Setup Required</p>
-            <p className="mt-1 text-amber-800">
-              Add <code className="rounded bg-amber-100 px-1">NEXT_PUBLIC_SUPABASE_URL</code> and{' '}
-              <code className="rounded bg-amber-100 px-1">NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code>{' '}
-              to <code className="rounded bg-amber-100 px-1">.env.local</code> and run{' '}
-              <code className="rounded bg-amber-100 px-1">supabase/migrations/001_init.sql</code>.
+          <div className="mb-6 rounded-[24px] bg-[#FCD866] p-4 font-mono-tech text-xs text-[#141416]">
+            <p className="font-display text-sm font-bold uppercase">Supabase Setup Required</p>
+            <p className="mt-1">
+              Add <code>NEXT_PUBLIC_SUPABASE_URL</code> and{' '}
+              <code>NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> to <code>.env.local</code> and
+              apply migrations.
             </p>
           </div>
         )}
 
         {errMsg && (
-          <div className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">
+          <div
+            role="alert"
+            className="mb-6 rounded-[24px] bg-[#FA6754] px-5 py-3.5 font-mono-tech text-xs font-bold text-[#141416]"
+          >
             {errMsg}
           </div>
         )}
 
-        <div className="grid gap-10 lg:grid-cols-12 lg:items-center">
-          <div className="lg:col-span-7">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
-              <Sparkles className="h-3.5 w-3.5" />
-              Zero-drift rounding • Late-joiner aware • Provably minimal settlement
+        {/* Main 5-Color Bento Showcase */}
+        <div className="grid gap-4 lg:grid-cols-12">
+          {/* Left Coral Hero Card */}
+          <section className="flex min-w-0 flex-col justify-between rounded-[28px] bg-[#FA6754] p-5 text-[#141416] sm:p-8 lg:col-span-7">
+            <div>
+              <h1 className="font-display text-2xl font-bold uppercase leading-[1.12] sm:text-5xl sm:leading-[1.06]">
+                Plan multi-stop trips together. Settle without spreadsheet chaos.
+              </h1>
+
+              <p className="mt-4 max-w-xl font-mono-tech text-xs leading-relaxed text-[#141416]/85 sm:text-sm">
+                Collaborative itineraries with mixed travel modes, atomic mid-route stops,
+                zero-drift splits, a late-joiner shield with append-only reconciliation adjustments,
+                exact subset-sum DP settlement, and instant UPI QR.
+              </p>
+
+              <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:items-center">
+                <button
+                  type="button"
+                  onClick={handleLaunchDemo}
+                  disabled={demoLoading}
+                  className="inline-flex items-center justify-center gap-2 rounded-full bg-[#141416] px-6 py-3.5 text-sm font-semibold leading-snug text-white transition hover:bg-[#2C2C30] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  {demoLoading ? 'Creating Sandbox...' : 'Try Pre-Filled Rajasthan Demo (No Signup)'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowCreate(true)}
+                  className="inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-3.5 text-sm font-semibold leading-snug text-[#141416] transition hover:bg-[#BCEBF3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#141416]"
+                >
+                  Create Custom Trip
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
-            <h1 className="mt-4 text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl">
-              Plan multi-stop trips together.{' '}
-              <span className="text-indigo-600">Settle without the spreadsheet pain.</span>
-            </h1>
-
-            <p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
-              Build collaborative itineraries with mixed travel modes, insert stops mid-trip in real time,
-              automatically shield late joiners & early leavers from out-of-window bills, and settle via
-              exact subset-sum optimization + instant UPI QR.
-            </p>
-
-            <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:items-center">
-              <button
-                type="button"
-                onClick={handleLaunchDemo}
-                disabled={demoLoading}
-                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-6 py-3.5 text-sm font-bold text-white shadow-md shadow-indigo-200 transition hover:bg-indigo-700 disabled:opacity-60"
-              >
-                <Sparkles className="h-4 w-4" />
-                {demoLoading ? 'Creating Sandbox...' : 'Try Pre-Filled Rajasthan Demo (No Signup)'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowCreate(true)}
-                className="inline-flex items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3.5 text-sm font-semibold text-slate-800 shadow-xs transition hover:bg-slate-50"
-              >
-                Create Custom Trip
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleJoinSubmit} className="mt-6 flex max-w-md items-center gap-2">
+            <form
+              onSubmit={handleJoinSubmit}
+              className="mt-7 flex max-w-lg flex-wrap items-center gap-2 rounded-[24px] bg-[#FF8675] p-1.5 sm:flex-nowrap sm:rounded-full"
+            >
               <input
                 type="text"
                 value={joinCodeInput}
                 onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                placeholder="Enter 6-char join code (e.g. RAJ72K)"
+                placeholder="Join code (e.g. RAJ72K)"
                 maxLength={10}
-                className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium uppercase tracking-wider text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                className="min-w-0 flex-1 rounded-full bg-transparent px-4 py-2 font-mono-tech text-xs font-bold uppercase tracking-wider text-[#141416] placeholder:text-[#141416]/60 outline-none"
               />
               <button
                 type="submit"
-                className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800"
+                className="w-full shrink-0 rounded-full bg-[#141416] px-5 py-2.5 text-xs font-bold text-white transition hover:bg-[#2C2C30] sm:w-auto"
               >
                 Join Trip
               </button>
             </form>
-          </div>
+          </section>
 
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:col-span-5">
-            {[
-              {
-                icon: MapPin,
-                title: 'Live Multi-Stop Map',
-                desc: 'Insert stops mid-route anytime with 6 travel modes, Haversine/ORS ETAs & AI city tips.',
-                color: 'bg-indigo-50 text-indigo-600',
-              },
-              {
-                icon: Users,
-                title: 'Late-Joiner Protection',
-                desc: 'Day-4 joiners & early leavers are excluded automatically from out-of-window bills.',
-                color: 'bg-emerald-50 text-emerald-600',
-              },
-              {
-                icon: ShieldCheck,
-                title: 'Exact DP Settlement',
-                desc: 'Bitmask Subset-Sum DP collapses circular debts into the mathematical minimum transfers.',
-                color: 'bg-amber-50 text-amber-600',
-              },
-              {
-                icon: Wallet,
-                title: 'Triple-Mode UPI Pay',
-                desc: 'Dynamic scannable UPI QR, copy VPA fallback, and live Mark-Paid reconciliation.',
-                color: 'bg-sky-50 text-sky-600',
-              },
-            ].map((card) => (
-              <div
-                key={card.title}
-                className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs"
-              >
-                <div className={`inline-flex rounded-xl p-2 ${card.color}`}>
-                  <card.icon className="h-5 w-5" />
-                </div>
-                <h2 className="mt-3 text-sm font-bold text-slate-900">{card.title}</h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600">{card.desc}</p>
+          {/* Right Bento Stack */}
+          <div className="grid min-w-0 grid-cols-2 gap-2.5 sm:gap-4 lg:col-span-5">
+            <div className="rounded-[22px] bg-[#BCEBF3] p-3.5 text-[#141416] sm:rounded-[28px] sm:p-5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#141416] text-white sm:h-10 sm:w-10">
+                  <MapPin className="h-4 w-4 sm:h-5 sm:w-5" />
+                </span>
+                <span className="hidden rounded-full bg-white px-2.5 py-0.5 font-mono-tech text-[10px] font-bold sm:inline-block">
+                  MAPLIBRE + ORS
+                </span>
               </div>
-            ))}
+              <h2 className="mt-3 font-display text-sm font-bold uppercase sm:mt-4 sm:text-base">
+                LIVE MULTI-STOP MAP
+              </h2>
+              <p className="mt-1 font-mono-tech text-[11px] leading-snug text-[#141416]/80 sm:text-xs">
+                Insert stops anytime with 6 travel modes, live ETAs &amp; AI tips.
+              </p>
+            </div>
+
+            <div className="rounded-[22px] bg-[#7B7FF6] p-3.5 text-white sm:rounded-[28px] sm:p-5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#141416] sm:h-10 sm:w-10">
+                  <Users className="h-4 w-4 sm:h-5 sm:w-5" />
+                </span>
+                <span className="hidden rounded-full bg-[#9699FA] px-2.5 py-0.5 font-mono-tech text-[10px] font-bold sm:inline-block">
+                  DAY-4 SHIELD
+                </span>
+              </div>
+              <h2 className="mt-3 font-display text-sm font-bold uppercase sm:mt-4 sm:text-base">
+                LATE-JOINER FAIRNESS
+              </h2>
+              <p className="mt-1 font-mono-tech text-[11px] leading-snug text-white/85 sm:text-xs">
+                Day-4 joiners &amp; early leavers stay shielded automatically.
+              </p>
+            </div>
+
+            <div className="rounded-[22px] bg-[#C6D3C9] p-3.5 text-[#141416] sm:rounded-[28px] sm:p-5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#141416] text-white sm:h-10 sm:w-10">
+                  <ShieldCheck className="h-4 w-4 sm:h-5 sm:w-5" />
+                </span>
+                <span className="hidden rounded-full bg-[#B1C0B5] px-2.5 py-0.5 font-mono-tech text-[10px] font-bold sm:inline-block">
+                  EXACT DP
+                </span>
+              </div>
+              <h2 className="mt-3 font-display text-sm font-bold uppercase sm:mt-4 sm:text-base">
+                PROVABLY MINIMAL
+              </h2>
+              <p className="mt-1 font-mono-tech text-[11px] leading-snug text-[#141416]/80 sm:text-xs">
+                Subset-Sum DP collapses debts into minimal transfers.
+              </p>
+            </div>
+
+            <div className="rounded-[22px] border border-white/10 bg-[#222225] p-3.5 text-white sm:rounded-[28px] sm:p-5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FCD866] text-[#141416] sm:h-10 sm:w-10">
+                  <Wallet className="h-4 w-4 sm:h-5 sm:w-5" />
+                </span>
+                <span className="hidden rounded-full bg-[#2C2C30] px-2.5 py-0.5 font-mono-tech text-[10px] font-bold text-[#FCD866] sm:inline-block">
+                  UPI QR + VPA
+                </span>
+              </div>
+              <h2 className="mt-3 font-display text-sm font-bold uppercase sm:mt-4 sm:text-base">
+                TRIPLE-MODE UPI PAY
+              </h2>
+              <p className="mt-1 font-mono-tech text-[11px] leading-snug text-[#9B9BA3] sm:text-xs">
+                Scannable UPI QR, VPA copy &amp; instant settlement records.
+              </p>
+            </div>
           </div>
         </div>
 
+        {/* Custom Retro Illustration Showcase Strip */}
+        <section className="mt-4 grid gap-4 md:grid-cols-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[28px] bg-[#FCD866] p-5 text-[#141416]">
+            <div className="min-w-0 max-w-xs">
+              <span className="rounded-full bg-[#141416] px-2.5 py-0.5 font-mono-tech text-[10px] font-bold uppercase text-white">
+                4-PERSON SANDBOX
+              </span>
+              <h2 className="mt-2 font-display text-xl font-bold uppercase">
+                AARAV, RIYA, NEHA & KABIR
+              </h2>
+              <p className="mt-1 font-mono-tech text-xs text-[#141416]/80">
+                Switch personas live inside the Rajasthan Circuit sandbox to inspect temporal splits
+                & debt collapse.
+              </p>
+            </div>
+            <TravelersHero className="h-auto w-full max-w-[240px]" />
+          </div>
+
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-[28px] border border-white/10 bg-[#222225] p-5 text-white">
+            <div className="min-w-0 max-w-xs">
+              <span className="rounded-full bg-[#BCEBF3] px-2.5 py-0.5 font-mono-tech text-[10px] font-bold uppercase text-[#141416]">
+                6 TRAVEL MODES
+              </span>
+              <h2 className="mt-2 font-display text-xl font-bold uppercase">
+                CAR, TRAIN, FLIGHT & BUS
+              </h2>
+              <p className="mt-1 font-mono-tech text-xs text-[#9B9BA3]">
+                Real-time route reordering, mid-leg insertions, and AI stop briefings built in.
+              </p>
+            </div>
+            <TripModeArt className="h-auto w-full max-w-[240px]" />
+          </div>
+        </section>
+
+        {/* Recent Trips */}
         {recentTrips.length > 0 && (
-          <section className="mt-12">
-            <h2 className="text-base font-bold text-slate-900">Your Recent Trips</h2>
+          <section className="mt-6">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-bold uppercase tracking-[-0.02em] text-white">
+                YOUR RECENT TRIPS
+              </h2>
+              <span className="font-mono-tech text-xs text-[#9B9BA3]">
+                {recentTrips.length} synced
+              </span>
+            </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {recentTrips.map((t) => (
                 <Link
                   key={t.id}
                   href={`/trip/${t.id}`}
-                  className="group rounded-2xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-indigo-300 hover:shadow-sm"
+                  className="group flex flex-col justify-between rounded-[24px] border border-white/10 bg-[#222225] p-4 transition hover:border-[#BCEBF3]"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-bold text-slate-900 group-hover:text-indigo-700">
-                      {t.name}
-                    </span>
-                    <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                        t.status === 'closed'
-                          ? 'bg-slate-100 text-slate-700'
-                          : 'bg-emerald-50 text-emerald-700'
-                      }`}
-                    >
-                      {t.status === 'closed' ? 'Settled' : 'Active'}
-                    </span>
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-display text-base font-bold uppercase text-white group-hover:text-[#BCEBF3]">
+                        {t.name}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 font-mono-tech text-[10px] font-bold uppercase ${
+                          t.status === 'closed'
+                            ? 'bg-[#C6D3C9] text-[#141416]'
+                            : 'bg-[#BCEBF3] text-[#141416]'
+                        }`}
+                      >
+                        {t.status === 'closed' ? 'Settled' : 'Active'}
+                      </span>
+                    </div>
+                    <p className="mt-1 font-mono-tech text-xs text-[#9B9BA3]">
+                      {t.origin} → {t.destination}
+                    </p>
                   </div>
-                  <p className="mt-1 text-xs text-slate-600">
-                    {t.origin} → {t.destination}
-                  </p>
-                  <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
-                    <span className="inline-flex items-center gap-1">
+
+                  <div className="mt-4 flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 font-mono-tech text-[11px] text-[#9B9BA3]">
                       <Calendar className="h-3.5 w-3.5" />
                       {t.start_date} – {t.end_date}
                     </span>
-                    <span className="font-mono font-semibold text-indigo-600">{t.join_code}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full bg-[#2C2C30] px-2.5 py-0.5 font-mono-tech text-[11px] font-bold text-[#BCEBF3]">
+                        {t.join_code}
+                      </span>
+                      <ActionCircleButton ariaLabel={`Open ${t.name}`} />
+                    </div>
                   </div>
                 </Link>
               ))}
             </div>
           </section>
         )}
-      </div>
+      </main>
 
       {/* Create Trip Modal */}
       {showCreate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
-          <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#141416]/80 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create a Group Trip"
+        >
+          <div
+            ref={createDialogRef}
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-[28px] border border-white/10 bg-[#222225] p-6 text-white"
+          >
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-slate-900">Create a Group Trip</h2>
+              <div>
+                <span className="inline-flex rounded-full bg-[#FA6754] px-3 py-0.5 font-mono-tech text-[10px] font-bold uppercase text-[#141416]">
+                  NEW EXPEDITION
+                </span>
+                <h2 className="mt-1.5 font-display text-xl font-bold uppercase">
+                  Create a Group Trip
+                </h2>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowCreate(false)}
-                className="rounded-lg px-2 py-1 text-sm text-slate-500 hover:bg-slate-100"
+                aria-label="Close create trip modal"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#2C2C30] text-white hover:bg-white hover:text-[#141416]"
               >
-                Close
+                <X className="h-4 w-4" />
               </button>
             </div>
 
             <form onSubmit={handleCreateTrip} className="mt-4 space-y-4">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Trip Name</label>
+                <label className="mb-1 block font-mono-tech text-[11px] uppercase text-[#9B9BA3]">
+                  Trip Name
+                </label>
                 <input
                   type="text"
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g., Spiti Valley Roadtrip"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500"
+                  className="w-full rounded-full border border-white/10 bg-[#2C2C30] px-4 py-2.5 font-mono-tech text-sm text-white placeholder:text-[#9B9BA3] outline-none focus:border-[#BCEBF3]"
                 />
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Origin</label>
+                  <label className="mb-1 block font-mono-tech text-[11px] uppercase text-[#9B9BA3]">
+                    Origin
+                  </label>
                   <PlaceAutocomplete
                     required
                     value={origin.name}
@@ -360,7 +470,9 @@ export default function HomePage() {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Destination</label>
+                  <label className="mb-1 block font-mono-tech text-[11px] uppercase text-[#9B9BA3]">
+                    Destination
+                  </label>
                   <PlaceAutocomplete
                     required
                     value={destination.name}
@@ -372,32 +484,38 @@ export default function HomePage() {
 
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Start Date</label>
+                  <label className="mb-1 block font-mono-tech text-[11px] uppercase text-[#9B9BA3]">
+                    Start Date
+                  </label>
                   <input
                     type="date"
                     required
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                    className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-3 py-2 font-mono-tech text-xs text-white outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">End Date</label>
+                  <label className="mb-1 block font-mono-tech text-[11px] uppercase text-[#9B9BA3]">
+                    End Date
+                  </label>
                   <input
                     type="date"
                     required
                     min={startDate}
                     value={endDate}
                     onChange={(e) => setEndDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                    className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-3 py-2 font-mono-tech text-xs text-white outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Currency</label>
+                  <label className="mb-1 block font-mono-tech text-[11px] uppercase text-[#9B9BA3]">
+                    Currency
+                  </label>
                   <select
                     value={currency}
                     onChange={(e) => setCurrency(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                    className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-3 py-2 font-mono-tech text-xs text-white outline-none"
                   >
                     <option value="INR">INR (₹)</option>
                     <option value="USD">USD ($)</option>
@@ -412,13 +530,13 @@ export default function HomePage() {
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  <label className="mb-1 block font-mono-tech text-[11px] uppercase text-[#9B9BA3]">
                     Initial Travel Mode
                   </label>
                   <select
                     value={initialMode}
                     onChange={(e) => setInitialMode(e.target.value as TravelMode)}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-indigo-500"
+                    className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-3 py-2.5 font-mono-tech text-xs text-white outline-none"
                   >
                     <option value="train">Train</option>
                     <option value="car">Car / Cab</option>
@@ -429,7 +547,7 @@ export default function HomePage() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  <label className="mb-1 block font-mono-tech text-[11px] uppercase text-[#9B9BA3]">
                     Budget Cap (Optional)
                   </label>
                   <input
@@ -439,14 +557,14 @@ export default function HomePage() {
                     value={budget}
                     onChange={(e) => setBudget(e.target.value)}
                     placeholder="e.g., 25000"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500"
+                    className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-3.5 py-2.5 font-mono-tech text-xs text-white placeholder:text-[#9B9BA3] outline-none"
                   />
                 </div>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  <label className="mb-1 block font-mono-tech text-[11px] uppercase text-[#9B9BA3]">
                     Your Display Name (Admin)
                   </label>
                   <input
@@ -455,11 +573,11 @@ export default function HomePage() {
                     value={creatorName}
                     onChange={(e) => setCreatorName(e.target.value)}
                     placeholder="e.g., Aman"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500"
+                    className="w-full rounded-full border border-white/10 bg-[#2C2C30] px-4 py-2.5 font-mono-tech text-xs text-white placeholder:text-[#9B9BA3] outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  <label className="mb-1 block font-mono-tech text-[11px] uppercase text-[#9B9BA3]">
                     Your UPI ID (Optional)
                   </label>
                   <input
@@ -467,7 +585,7 @@ export default function HomePage() {
                     value={creatorUpi}
                     onChange={(e) => setCreatorUpi(e.target.value)}
                     placeholder="e.g., aman@okicici"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500"
+                    className="w-full rounded-full border border-white/10 bg-[#2C2C30] px-4 py-2.5 font-mono-tech text-xs text-white placeholder:text-[#9B9BA3] outline-none"
                   />
                 </div>
               </div>
@@ -475,7 +593,7 @@ export default function HomePage() {
               <button
                 type="submit"
                 disabled={creating}
-                className="w-full rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+                className="w-full rounded-full bg-[#FA6754] py-3.5 font-display text-sm font-bold uppercase tracking-wide text-[#141416] transition hover:opacity-90 disabled:opacity-60"
               >
                 {creating ? 'Creating Trip...' : 'Create Trip & Get Share Link'}
               </button>
@@ -483,6 +601,6 @@ export default function HomePage() {
           </div>
         </div>
       )}
-    </main>
+    </div>
   );
 }

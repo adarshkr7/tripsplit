@@ -1,23 +1,130 @@
 @import "tailwindcss";
 @import "maplibre-gl/dist/maplibre-gl.css";
 
-@custom-variant dark (&:where(.dark, .dark *));
-
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  /* Outer Shell & Dark Surfaces */
+  --bg-shell: #161618;
+  --bg-card-dark: #222225;
+  --bg-elevated: #2c2c30;
+  --bg-frame-sage: #c6d3c9;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+
+  /* 5 Signature Pastel-Pop Bento Surfaces */
+  --surface-coral: #fa6754;
+  --surface-coral-soft: #ff8675;
+  --surface-periwinkle: #7b7ff6;
+  --surface-periwinkle-soft: #9699fa;
+  --surface-cyan: #bcebf3;
+  --surface-cyan-soft: #d7f4f9;
+  --surface-sage: #c6d3c9;
+  --surface-sage-deep: #b1c0b5;
+  --surface-yellow: #fcd866;
+
+  /* High-Contrast Inks & Controls */
+  --ink-dark: #141416;
+  --ink-light: #ffffff;
+  --ink-muted-dark: #9b9ba3;
+  --ink-muted-light: rgba(20, 20, 22, 0.68);
+  --control-white: #ffffff;
 }
 
-.dark {
-  --background: #020617;
-  --foreground: #f8fafc;
+@theme inline {
+  --font-sans: var(--font-body), system-ui, -apple-system, sans-serif;
+  --font-display: var(--font-display), var(--font-body), system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  color-scheme: dark;
+  scrollbar-gutter: stable;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-shell);
+  color: var(--ink-light);
+  font-family: var(--font-body), system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Custom Charcoal & Ice-Cyan Scrollbar */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a40 #161618;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: #161618;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #3a3a40;
+  border-radius: 9999px;
+  border: 2px solid #161618;
+  transition: background-color 150ms ease;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--surface-cyan);
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--surface-coral);
+}
+
+*::-webkit-scrollbar-corner {
+  background: #161618;
+}
+
+.font-display {
+  font-family: var(--font-display), var(--font-body), system-ui, sans-serif;
+  letter-spacing: 0em;
+  line-height: 1.25;
+}
+
+.font-mono-tech {
+  font-family: var(--font-body), system-ui, -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+code,
+pre,
+.font-code {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Signature vertical diagonal hatch inside Coral bar chart columns */
+.bg-hatch-coral {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.22),
+    rgba(255, 255, 255, 0.22) 2px,
+    rgba(255, 134, 117, 0.28) 2px,
+    rgba(255, 134, 117, 0.28) 6px
+  );
+}
+
+.bg-hatch-periwinkle {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.16),
+    rgba(255, 255, 255, 0.16) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+}
+
+/* Hide scrollbars nicely for horizontal day strips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -34,6 +141,6 @@ body {
   }
   body {
     background: #ffffff !important;
-    color: #0f172a !important;
+    color: #141416 !important;
   }
 }

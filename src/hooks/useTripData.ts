@@ -256,10 +256,17 @@ export function useTripData(tripId: string) {
     return members.find((m) => m.user_id === authUserId) ?? null;
   }, [authUserId, demoPersonaId, members, trip?.is_demo]);
 
-  // Real-time Postgres Changes + Presence
+  // Real-time Postgres Changes (coalesced 200ms debounce to avoid burst waterfall refetches) + Presence
   useEffect(() => {
     if (!tripId || !authUserId) return;
     const supabase = createClient();
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void fetchAll();
+      }, 200);
+    };
 
     const channel = supabase
       .channel(`trip-live-${tripId}`, {
@@ -268,57 +275,57 @@ export function useTripData(tripId: string) {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'trips', filter: `id=eq.${tripId}` },
-        () => fetchAll()
+        scheduleRefresh
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'trip_members', filter: `trip_id=eq.${tripId}` },
-        () => fetchAll()
+        scheduleRefresh
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'route_stops', filter: `trip_id=eq.${tripId}` },
-        () => fetchAll()
+        scheduleRefresh
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'route_legs', filter: `trip_id=eq.${tripId}` },
-        () => fetchAll()
+        scheduleRefresh
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'expenses', filter: `trip_id=eq.${tripId}` },
-        () => fetchAll()
+        scheduleRefresh
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'expense_splits' },
-        () => fetchAll()
+        scheduleRefresh
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'settlements', filter: `trip_id=eq.${tripId}` },
-        () => fetchAll()
+        scheduleRefresh
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'trip_activities', filter: `trip_id=eq.${tripId}` },
-        () => fetchAll()
+        scheduleRefresh
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'reconciliation_events', filter: `trip_id=eq.${tripId}` },
-        () => fetchAll()
+        scheduleRefresh
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'expense_split_adjustments', filter: `trip_id=eq.${tripId}` },
-        () => fetchAll()
+        scheduleRefresh
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'expense_comments', filter: `trip_id=eq.${tripId}` },
-        () => fetchAll()
+        scheduleRefresh
       )
       .on('presence', { event: 'sync' }, () => {
         const state = channel.presenceState<{ name: string }>();
@@ -340,6 +347,7 @@ export function useTripData(tripId: string) {
       });
 
     return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
       supabase.removeChannel(channel);
     };
   }, [tripId, authUserId, currentMember?.id, currentMember?.display_name, fetchAll]);

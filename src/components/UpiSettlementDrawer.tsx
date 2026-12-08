@@ -11,7 +11,8 @@ import {
   X,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useDialogA11y } from '@/hooks/useDialogA11y';
 import { formatMinorToCurrency } from '@/lib/finance/splitter';
 import type { TransferInstruction } from '@/lib/finance/types';
 
@@ -41,6 +42,8 @@ export function UpiSettlementDrawer({
   const [method, setMethod] = useState<'upi' | 'cash' | 'bank'>('upi');
   const [refNote, setRefNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(Boolean(transfer), dialogRef, onClose);
 
   const amountDecimal = transfer ? (transfer.amountMinor / 100).toFixed(2) : '0.00';
   const hasUpi = Boolean(transfer?.toUpiId && currency.toUpperCase() === 'INR');
@@ -103,18 +106,26 @@ export function UpiSettlementDrawer({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-xs sm:items-center sm:p-4">
-      <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6">
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#141416]/80 p-0 sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Settle transfer ${transfer.fromName} to ${transfer.toName}`}
+    >
+      <div
+        ref={dialogRef}
+        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-[28px] border border-white/10 bg-[#222225] p-5 text-white sm:rounded-[28px] sm:p-6"
+      >
         <div className="flex items-start justify-between gap-2">
           <div>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#BCEBF3] px-3 py-0.5 font-mono-tech text-[10px] font-bold uppercase text-[#141416]">
               <QrCode className="h-3 w-3" />
-              Triple-Mode Settlement
+              TRIPLE-MODE SETTLEMENT
             </span>
-            <h3 className="mt-1.5 text-lg font-bold text-slate-900">
+            <h3 className="mt-2 font-display text-xl font-bold uppercase tracking-[-0.02em] text-white">
               {transfer.fromName} → {transfer.toName}
             </h3>
-            <p className="font-mono text-2xl font-extrabold text-indigo-600">
+            <p className="mt-0.5 font-display text-3xl font-bold tabular-nums text-[#FA6754]">
               {formatMinorToCurrency(transfer.amountMinor, currency)}
             </p>
           </div>
@@ -122,28 +133,30 @@ export function UpiSettlementDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close UPI drawer"
-            className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#2C2C30] text-white transition hover:bg-white hover:text-[#141416] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#BCEBF3]"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Mode 1 & 2: Dynamic UPI QR + Copy VPA/Amount Fallback */}
+        {/* Mode 1 & 2: Crisp White QR Card + Copy VPA/Amount Fallback */}
         {hasUpi ? (
-          <div className="mt-4 space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+          <div className="mt-4 space-y-3 rounded-[24px] bg-[#2C2C30] p-4">
             {qrDataUrl && (
               <div className="flex flex-col items-center">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={qrDataUrl}
-                  alt={`UPI QR for ${transfer.toName}`}
-                  className="h-44 w-44 rounded-xl border border-slate-200 bg-white p-2 shadow-xs"
-                />
-                <div className="mt-2.5 flex flex-wrap justify-center gap-2">
+                <div className="rounded-[24px] bg-white p-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={qrDataUrl}
+                    alt={`UPI QR for ${transfer.toName}`}
+                    className="h-44 w-44 rounded-xl"
+                  />
+                </div>
+                <div className="mt-3 flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
                     onClick={downloadQr}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 font-display text-[11px] font-bold uppercase text-[#141416] transition hover:bg-[#BCEBF3]"
                   >
                     <Download className="h-3.5 w-3.5" />
                     Save QR to Gallery
@@ -151,7 +164,7 @@ export function UpiSettlementDrawer({
                   {upiUri && (
                     <a
                       href={upiUri}
-                      className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#7B7FF6] px-3.5 py-1.5 font-display text-[11px] font-bold uppercase text-white transition hover:opacity-90"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                       Open UPI App
@@ -161,21 +174,21 @@ export function UpiSettlementDrawer({
               </div>
             )}
 
-            <div className="space-y-2 border-t border-slate-200 pt-3 text-xs">
-              <div className="flex items-center justify-between rounded-xl bg-white px-3 py-2">
+            <div className="space-y-2 border-t border-white/10 pt-3 text-xs">
+              <div className="flex items-center justify-between rounded-2xl bg-[#222225] px-3.5 py-2.5">
                 <div>
-                  <span className="text-[10px] font-semibold uppercase text-slate-400">
+                  <span className="font-mono-tech text-[10px] uppercase text-[#9B9BA3]">
                     Payee UPI ID
                   </span>
-                  <p className="font-mono font-bold text-slate-900">{transfer.toUpiId}</p>
+                  <p className="font-mono-tech font-bold text-white">{transfer.toUpiId}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => copyValue('vpa', transfer.toUpiId!)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#2C2C30] px-3 py-1 font-mono-tech text-[11px] font-semibold text-[#BCEBF3] hover:bg-white hover:text-[#141416]"
                 >
                   {copiedField === 'vpa' ? (
-                    <Check className="h-3 w-3 text-emerald-600" />
+                    <Check className="h-3 w-3" />
                   ) : (
                     <Copy className="h-3 w-3" />
                   )}
@@ -183,20 +196,20 @@ export function UpiSettlementDrawer({
                 </button>
               </div>
 
-              <div className="flex items-center justify-between rounded-xl bg-white px-3 py-2">
+              <div className="flex items-center justify-between rounded-2xl bg-[#222225] px-3.5 py-2.5">
                 <div>
-                  <span className="text-[10px] font-semibold uppercase text-slate-400">
+                  <span className="font-mono-tech text-[10px] uppercase text-[#9B9BA3]">
                     Exact Amount
                   </span>
-                  <p className="font-mono font-bold text-slate-900">₹{amountDecimal}</p>
+                  <p className="font-mono-tech font-bold text-white">₹{amountDecimal}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => copyValue('amt', amountDecimal)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#2C2C30] px-3 py-1 font-mono-tech text-[11px] font-semibold text-[#BCEBF3] hover:bg-white hover:text-[#141416]"
                 >
                   {copiedField === 'amt' ? (
-                    <Check className="h-3 w-3 text-emerald-600" />
+                    <Check className="h-3 w-3" />
                   ) : (
                     <Copy className="h-3 w-3" />
                   )}
@@ -204,35 +217,37 @@ export function UpiSettlementDrawer({
                 </button>
               </div>
 
-              <p className="flex items-start gap-1.5 text-[11px] text-slate-600">
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-500" />
+              <p className="flex items-start gap-2 pt-1 font-mono-tech text-[11px] text-[#9B9BA3]">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#BCEBF3]" />
                 <span>
-                  Your UPI app will show {transfer.toName}&rsquo;s bank-registered CBS legal name before
-                  PIN entry. Saving & scanning the QR inside GPay/PhonePe/Paytm avoids browser intent blocks.
+                  Your UPI app shows {transfer.toName}&rsquo;s bank-registered CBS legal name before
+                  PIN entry. Saving QR works reliably even when browser deep-links are blocked.
                 </span>
               </p>
             </div>
           </div>
         ) : (
-          <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-            {transfer.toName} hasn&rsquo;t added a UPI ID yet (edit in Group Members to enable QR).
+          <div className="mt-4 rounded-[20px] bg-[#FCD866] p-3.5 font-mono-tech text-xs text-[#141416]">
+            {transfer.toName} hasn&rsquo;t added a UPI ID yet (edit in Members to enable QR).
             You can still record Cash or Bank settlement below.
           </div>
         )}
 
         {/* Mode 3: Confirm & Record Settlement */}
-        <form onSubmit={handleConfirmPaid} className="mt-4 space-y-3 border-t border-slate-100 pt-4">
-          <p className="text-xs font-bold text-slate-800">Record Payment Confirmation</p>
-          <div className="grid grid-cols-3 gap-1.5">
+        <form onSubmit={handleConfirmPaid} className="mt-4 space-y-3 border-t border-white/10 pt-4">
+          <p className="font-display text-xs font-bold uppercase tracking-wider text-[#9B9BA3]">
+            RECORD PAYMENT CONFIRMATION
+          </p>
+          <div className="grid grid-cols-3 gap-1.5 rounded-full bg-[#2C2C30] p-1">
             {(['upi', 'cash', 'bank'] as const).map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => setMethod(m)}
-                className={`rounded-xl border py-1.5 text-xs font-semibold uppercase ${
+                className={`rounded-full py-1.5 font-display text-xs font-bold uppercase transition ${
                   method === m
-                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
-                    : 'border-slate-200 text-slate-600'
+                    ? 'bg-[#C6D3C9] text-[#141416]'
+                    : 'text-[#9B9BA3] hover:text-white'
                 }`}
               >
                 {m}
@@ -245,13 +260,13 @@ export function UpiSettlementDrawer({
             value={refNote}
             onChange={(e) => setRefNote(e.target.value)}
             placeholder="Optional UTR / reference note"
-            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-emerald-500"
+            className="w-full rounded-full border border-white/10 bg-[#2C2C30] px-4 py-2.5 font-mono-tech text-xs text-white placeholder:text-[#9B9BA3] outline-none focus:border-[#BCEBF3]"
           />
 
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 py-3 text-sm font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-60"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#FA6754] py-3.5 font-display text-sm font-bold uppercase tracking-wide text-[#141416] transition hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#BCEBF3]"
           >
             <CheckCircle2 className="h-4 w-4" />
             {submitting ? 'Recording...' : 'Mark as Settled'}

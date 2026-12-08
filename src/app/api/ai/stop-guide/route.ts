@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { getGeminiCandidateModels } from '@/lib/ai/gemini';
 import {
   getStaticStopGuide,
   normalizeCityKey,
@@ -21,7 +22,7 @@ const GuideSchema = z.object({
   travelTip: z.string(),
 });
 
-const MODELS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
+// Candidate Gemini models resolved via getGeminiCandidateModels()
 
 export async function POST(req: NextRequest) {
   try {
@@ -68,7 +69,7 @@ export async function POST(req: NextRequest) {
     if (apiKey) {
       const ai = new GoogleGenAI({ apiKey });
 
-      for (const model of MODELS) {
+      for (const model of getGeminiCandidateModels()) {
         try {
           const response = await ai.models.generateContent({
             model,

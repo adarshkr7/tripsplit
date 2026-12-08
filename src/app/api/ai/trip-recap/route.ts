@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { getGeminiCandidateModels } from '@/lib/ai/gemini';
 import { guardAuthenticatedAiRoute } from '@/lib/security/apiGuard';
 
 const RecapInputSchema = z.object({
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest) {
 
     if (apiKey) {
       const ai = new GoogleGenAI({ apiKey });
-      for (const model of ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite']) {
+      for (const model of getGeminiCandidateModels()) {
         try {
           const response = await ai.models.generateContent({
             model,

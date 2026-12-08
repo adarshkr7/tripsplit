@@ -13,7 +13,8 @@ import {
   Table2,
   Wand2,
 } from 'lucide-react';
-import { useState } from 'react';
+import dynamic from 'next/dynamic';
+import { useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -30,9 +31,13 @@ import {
   YAxis,
 } from 'recharts';
 import { DebtSimplificationGraph } from '@/components/DebtSimplificationGraph';
-import { UpiSettlementDrawer } from '@/components/UpiSettlementDrawer';
+import { ActionCircleButton } from '@/components/ui/Primitives';
+
+const UpiSettlementDrawer = dynamic(
+  () => import('@/components/UpiSettlementDrawer').then((m) => m.UpiSettlementDrawer),
+  { ssr: false }
+);
 import {
-  CATEGORY_COLORS,
   computeCategoryBreakdown,
   computeDaySpendingTrend,
   computeStopSpending,
@@ -67,6 +72,15 @@ interface AnalyticsTabProps {
   }) => Promise<boolean>;
 }
 
+const CHART_PALETTE = ['#FA6754', '#7B7FF6', '#BCEBF3', '#FCD866', '#C6D3C9', '#FF8675'];
+
+const CARD_TONES = [
+  { bg: 'bg-[#FA6754]', text: 'text-[#141416]', pill: 'bg-[#141416] text-white' },
+  { bg: 'bg-[#FCD866]', text: 'text-[#141416]', pill: 'bg-[#141416] text-white' },
+  { bg: 'bg-[#BCEBF3]', text: 'text-[#141416]', pill: 'bg-[#141416] text-white' },
+  { bg: 'bg-[#7B7FF6]', text: 'text-white', pill: 'bg-white text-[#141416]' },
+];
+
 export function AnalyticsTab({
   trip,
   members,
@@ -88,23 +102,39 @@ export function AnalyticsTab({
   const toggleTableView = (key: string) =>
     setTableViews((prev) => ({ ...prev, [key]: !prev[key] }));
 
-  const categoryData = computeCategoryBreakdown(expenses).map((c) => ({
-    ...c,
-    amountMajor: c.amountMinor / 100,
-  }));
-  const dayData = computeDaySpendingTrend(expenses).map((d) => ({
-    ...d,
-    amountMajor: d.amountMinor / 100,
-  }));
-  const stopData = computeStopSpending(expenses, stops).map((s) => ({
-    ...s,
-    amountMajor: s.amountMinor / 100,
-  }));
-  const paidVsConsumed = analysis.balances.map((b) => ({
-    name: b.displayName,
-    Paid: b.expensePaidMinor / 100,
-    Consumed: b.expenseConsumedMinor / 100,
-  }));
+  const categoryData = useMemo(
+    () =>
+      computeCategoryBreakdown(expenses).map((c) => ({
+        ...c,
+        amountMajor: c.amountMinor / 100,
+      })),
+    [expenses]
+  );
+  const dayData = useMemo(
+    () =>
+      computeDaySpendingTrend(expenses).map((d) => ({
+        ...d,
+        amountMajor: d.amountMinor / 100,
+      })),
+    [expenses]
+  );
+  const stopData = useMemo(
+    () =>
+      computeStopSpending(expenses, stops).map((s) => ({
+        ...s,
+        amountMajor: s.amountMinor / 100,
+      })),
+    [expenses, stops]
+  );
+  const paidVsConsumed = useMemo(
+    () =>
+      analysis.balances.map((b) => ({
+        name: b.displayName,
+        Paid: b.expensePaidMinor / 100,
+        Consumed: b.expenseConsumedMinor / 100,
+      })),
+    [analysis.balances]
+  );
 
   const perPersonAvgMinor =
     members.length > 0 ? Math.round(analysis.totalTripSpendMinor / members.length) : 0;
@@ -185,8 +215,12 @@ export function AnalyticsTab({
         body: JSON.stringify({
           tripId: trip.id,
           tripName: trip.name,
-          routeSummary: stops.map((s) => s.name).join(' → ') || `${trip.origin} → ${trip.destination}`,
-          totalSpendFormatted: formatMinorToCurrency(analysis.totalTripSpendMinor, trip.base_currency),
+          routeSummary:
+            stops.map((s) => s.name).join(' → ') || `${trip.origin} → ${trip.destination}`,
+          totalSpendFormatted: formatMinorToCurrency(
+            analysis.totalTripSpendMinor,
+            trip.base_currency
+          ),
           topCategory: topCategory?.label ?? 'General',
           topPayer: topPayer
             ? `${topPayer.displayName} (${formatMinorToCurrency(
@@ -209,20 +243,20 @@ export function AnalyticsTab({
   }
 
   return (
-    <div className="space-y-6">
-      {/* Trip Status & Export Bar */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+    <div className="space-y-4">
+      {/* Status & Export Action Bar */}
+      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-[28px] border border-white/10 bg-[#222225] p-5 text-white">
         <div>
           <span
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-mono-tech text-[11px] font-bold uppercase ${
               trip.status === 'closed'
-                ? 'bg-emerald-50 text-emerald-700'
-                : 'bg-indigo-50 text-indigo-700'
+                ? 'bg-[#C6D3C9] text-[#141416]'
+                : 'bg-[#BCEBF3] text-[#141416]'
             }`}
           >
             {trip.status === 'closed' ? 'Trip Closed & Finalized' : 'Live Preview (Trip Open)'}
           </span>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+          <p className="mt-1.5 font-mono-tech text-xs text-[#9B9BA3]">
             {trip.status === 'closed'
               ? 'Expenses are locked. Use the minimized settlement cards below to settle.'
               : 'Admin can close the trip anytime to lock expenses and finalize settlement.'}
@@ -234,7 +268,7 @@ export function AnalyticsTab({
             type="button"
             onClick={handleGenerateRecap}
             disabled={recapLoading}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#7B7FF6] px-4 py-2 font-display text-xs font-bold uppercase text-white transition hover:opacity-90 disabled:opacity-50"
           >
             <Wand2 className="h-3.5 w-3.5" />
             {recapLoading ? 'Summarizing...' : 'AI Trip Recap'}
@@ -243,20 +277,16 @@ export function AnalyticsTab({
           <button
             type="button"
             onClick={copyWhatsAppSummary}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 font-display text-xs font-bold uppercase text-[#141416] transition hover:bg-[#BCEBF3]"
           >
-            {copiedSummary ? (
-              <Check className="h-3.5 w-3.5 text-emerald-600" />
-            ) : (
-              <Share2 className="h-3.5 w-3.5" />
-            )}
+            {copiedSummary ? <Check className="h-3.5 w-3.5" /> : <Share2 className="h-3.5 w-3.5" />}
             {copiedSummary ? 'Copied Summary' : 'Copy WhatsApp'}
           </button>
 
           <button
             type="button"
             onClick={exportCsv}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#2C2C30] px-3.5 py-2 font-mono-tech text-xs font-semibold text-white transition hover:bg-[#3A3A3F]"
           >
             <Download className="h-3.5 w-3.5" />
             CSV
@@ -265,7 +295,7 @@ export function AnalyticsTab({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#2C2C30] px-3.5 py-2 font-mono-tech text-xs font-semibold text-white transition hover:bg-[#3A3A3F]"
           >
             <Printer className="h-3.5 w-3.5" />
             PDF
@@ -276,7 +306,7 @@ export function AnalyticsTab({
               <button
                 type="button"
                 onClick={() => onToggleTripStatus('closed')}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800 dark:bg-indigo-600"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#FA6754] px-4 py-2 font-display text-xs font-bold uppercase text-[#141416] transition hover:opacity-90"
               >
                 <Lock className="h-3.5 w-3.5" />
                 Close Trip & Settle
@@ -285,7 +315,7 @@ export function AnalyticsTab({
               <button
                 type="button"
                 onClick={() => onToggleTripStatus('active')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#FCD866] px-4 py-2 font-display text-xs font-bold uppercase text-[#141416] transition hover:opacity-90"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Reopen Trip
@@ -296,11 +326,11 @@ export function AnalyticsTab({
 
       {/* Shareable AI Trip Story Recap */}
       {recapText && (
-        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 dark:border-indigo-900 dark:bg-indigo-950/40">
+        <div className="rounded-[28px] bg-[#BCEBF3] p-5 text-[#141416]">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-800 dark:text-indigo-200">
-              <Sparkles className="h-3.5 w-3.5" />
-              Shareable Trip Story Recap
+            <span className="inline-flex items-center gap-1.5 font-display text-sm font-bold uppercase">
+              <Sparkles className="h-4 w-4" />
+              SHAREABLE TRIP STORY RECAP
             </span>
             <button
               type="button"
@@ -309,61 +339,71 @@ export function AnalyticsTab({
                 setCopiedRecap(true);
                 setTimeout(() => setCopiedRecap(false), 1800);
               }}
-              className="rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white"
+              className="rounded-full bg-[#141416] px-3.5 py-1.5 font-display text-xs font-bold uppercase text-white"
             >
               {copiedRecap ? 'Copied!' : 'Copy for WhatsApp'}
             </button>
           </div>
-          <pre className="mt-2 whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-800 dark:text-slate-200">
+          <pre className="mt-3 whitespace-pre-wrap font-mono-tech text-xs leading-relaxed text-[#141416]">
             {recapText}
           </pre>
         </div>
       )}
 
-      {/* KPI Cards */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <p className="text-xs font-semibold text-slate-500">Total Trip Cost</p>
-          <p className="mt-1 font-mono text-2xl font-extrabold text-slate-900 dark:text-slate-100">
+      {/* 4 Signature Color-Blocked KPI Bento Cards */}
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+        <div className="min-w-0 rounded-[22px] bg-[#FA6754] p-3.5 text-[#141416] sm:rounded-[28px] sm:p-5">
+          <p className="font-display text-[10px] font-bold uppercase tracking-wider text-[#141416]/75 sm:text-xs">
+            TOTAL TRIP COST
+          </p>
+          <p className="mt-1.5 font-display text-xl font-bold tabular-nums tracking-[-0.02em] sm:mt-2 sm:text-3xl">
             {formatMinorToCurrency(analysis.totalTripSpendMinor, trip.base_currency)}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">{expenses.length} expenses</p>
+          <p className="mt-1 font-mono-tech text-[11px] text-[#141416]/75 sm:text-xs">
+            {expenses.length} expenses
+          </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <p className="text-xs font-semibold text-slate-500">Per-Person Average</p>
-          <p className="mt-1 font-mono text-2xl font-extrabold text-slate-900 dark:text-slate-100">
+        <div className="min-w-0 rounded-[22px] bg-[#C6D3C9] p-3.5 text-[#141416] sm:rounded-[28px] sm:p-5">
+          <p className="font-display text-[10px] font-bold uppercase tracking-wider text-[#141416]/75 sm:text-xs">
+            PER-PERSON AVG
+          </p>
+          <p className="mt-1.5 font-display text-xl font-bold tabular-nums tracking-[-0.02em] sm:mt-2 sm:text-3xl">
             {formatMinorToCurrency(perPersonAvgMinor, trip.base_currency)}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">Across {members.length} members</p>
+          <p className="mt-1 font-mono-tech text-[11px] text-[#141416]/75 sm:text-xs">
+            {members.length} members
+          </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <p className="text-xs font-semibold text-slate-500">Top Category</p>
-          <p className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-slate-100">
+        <div className="min-w-0 rounded-[22px] bg-[#FCD866] p-3.5 text-[#141416] sm:rounded-[28px] sm:p-5">
+          <p className="font-display text-[10px] font-bold uppercase tracking-wider text-[#141416]/75 sm:text-xs">
+            TOP CATEGORY
+          </p>
+          <p className="mt-1.5 truncate font-display text-lg font-bold uppercase tracking-[-0.02em] sm:mt-2 sm:text-2xl">
             {topCategory ? topCategory.label : '—'}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-500">
+          <p className="mt-1 font-mono-tech text-[11px] text-[#141416]/75 sm:text-xs">
             {topCategory
-              ? `${formatMinorToCurrency(topCategory.amountMinor, trip.base_currency)} (${topCategory.percentage}%)`
+              ? `${formatMinorToCurrency(topCategory.amountMinor, trip.base_currency)} (${
+                  topCategory.percentage
+                }%)`
               : 'No expenses'}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 shadow-xs dark:border-indigo-900 dark:bg-indigo-950/40">
-          <p className="flex items-center gap-1 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-            <Sparkles className="h-3.5 w-3.5" />
-            Debt Simplification Proof
+        <div className="min-w-0 rounded-[22px] bg-[#7B7FF6] p-3.5 text-white sm:rounded-[28px] sm:p-5">
+          <p className="flex items-center gap-1 font-display text-[10px] font-bold uppercase tracking-wider text-white/85 sm:text-xs">
+            <Sparkles className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+            DEBT PROOF
           </p>
-          <p className="mt-1 font-mono text-2xl font-extrabold text-indigo-950 dark:text-white">
+          <p className="mt-1.5 font-display text-xl font-bold tabular-nums tracking-[-0.02em] sm:mt-2 sm:text-3xl">
             {analysis.transfers.length} transfers
           </p>
-          <p className="mt-0.5 text-[11px] text-indigo-800 dark:text-indigo-300">
+          <p className="mt-1 font-mono-tech text-[11px] text-white/85 sm:text-xs">
             {savedTransfers > 0
-              ? `Collapsed ${analysis.rawDebtCount} raw debts → ${analysis.transfers.length} (${savedTransfers} saved)`
-              : `Optimal (${analysis.kActiveMembers}−${analysis.kSubgroups}) via ${
-                  analysis.algorithmUsed === 'exact_dp' ? 'Exact DP' : 'Greedy'
-                }`}
+              ? `${analysis.rawDebtCount} → ${analysis.transfers.length} (${savedTransfers} saved)`
+              : `Optimal (${analysis.kActiveMembers}−${analysis.kSubgroups})`}
           </p>
         </div>
       </div>
@@ -378,14 +418,14 @@ export function AnalyticsTab({
         currency={trip.base_currency}
       />
 
-      {/* Minimal Settlement Plan */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      {/* Minimized Settlement Plan matching stacked INTEGRATIONS reference */}
+      <section className="rounded-[28px] border border-white/10 bg-[#222225] p-5 text-white">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              Minimized Settlement Plan
+            <h2 className="font-display text-lg font-bold uppercase tracking-[-0.02em]">
+              MINIMIZED SETTLEMENT PLAN
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="font-mono-tech text-xs text-[#9B9BA3]">
               Computed deterministically with{' '}
               {analysis.algorithmUsed === 'exact_dp'
                 ? 'Exact Subset-Sum Partition DP (provably minimal transactions)'
@@ -394,69 +434,78 @@ export function AnalyticsTab({
             </p>
           </div>
           {analysis.rawDebtCount > 0 && (
-            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+            <span className="rounded-full bg-[#C6D3C9] px-3 py-1 font-mono-tech text-xs font-bold text-[#141416]">
               {analysis.rawDebtCount} raw debts → {analysis.transfers.length} transfers
             </span>
           )}
         </div>
 
         {analysis.transfers.length === 0 ? (
-          <div className="mt-4 flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-semibold text-emerald-800">
+          <div className="mt-4 flex items-center gap-2 rounded-[22px] bg-[#C6D3C9] p-4 font-display text-sm font-bold text-[#141416]">
             <CheckCircle2 className="h-5 w-5" />
             All members are completely settled up! Zero transfers needed.
           </div>
         ) : (
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {analysis.transfers.map((t) => (
-              <div
-                key={`${t.fromMemberId}-${t.toMemberId}`}
-                className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-700 dark:bg-slate-800/60"
-              >
-                <div>
-                  <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-slate-100">
-                    <span>{t.fromName}</span>
-                    <ArrowRight className="h-4 w-4 text-indigo-500" />
-                    <span>{t.toName}</span>
-                  </div>
-                  <p className="mt-0.5 font-mono text-lg font-extrabold text-indigo-600 dark:text-indigo-400">
-                    {formatMinorToCurrency(t.amountMinor, trip.base_currency)}
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {t.toUpiId ? `UPI: ${t.toUpiId}` : 'Cash / Bank transfer'}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTransfer(t)}
-                  className="no-print shrink-0 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-700"
+            {analysis.transfers.map((t, idx) => {
+              const tone = CARD_TONES[idx % CARD_TONES.length];
+              return (
+                <div
+                  key={`${t.fromMemberId}-${t.toMemberId}`}
+                  className={`flex items-center justify-between gap-3 rounded-[24px] p-4 transition sm:odd:-rotate-[0.45deg] sm:even:rotate-[0.45deg] hover:rotate-0 ${tone.bg} ${tone.text}`}
                 >
-                  Settle / QR
-                </button>
-              </div>
-            ))}
+                  <div>
+                    <div className="flex items-center gap-1.5 font-display text-sm font-bold uppercase">
+                      <span>{t.fromName}</span>
+                      <ArrowRight className="h-4 w-4" />
+                      <span>{t.toName}</span>
+                    </div>
+                    <p className="mt-1 font-display text-2xl font-bold tabular-nums tracking-[-0.02em]">
+                      {formatMinorToCurrency(t.amountMinor, trip.base_currency)}
+                    </p>
+                    <p className="mt-0.5 font-mono-tech text-[11px] opacity-80">
+                      {t.toUpiId ? `UPI: ${t.toUpiId}` : 'Cash / Bank transfer'}
+                    </p>
+                  </div>
+
+                  <div className="no-print flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTransfer(t)}
+                      className={`rounded-full px-3.5 py-2 font-display text-xs font-bold uppercase transition hover:opacity-90 ${tone.pill}`}
+                    >
+                      Settle / QR
+                    </button>
+                    <ActionCircleButton
+                      ariaLabel={`Open UPI QR for ${t.fromName} to ${t.toName}`}
+                      onClick={() => setActiveTransfer(t)}
+                    />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
         {settlements.length > 0 && (
-          <div className="mt-4 border-t border-slate-100 pt-3 dark:border-slate-800">
-            <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
-              Recorded Payments
+          <div className="mt-5 border-t border-white/10 pt-4">
+            <p className="font-display text-xs font-bold uppercase tracking-wider text-[#9B9BA3]">
+              RECORDED PAYMENTS
             </p>
-            <div className="mt-2 space-y-1.5">
+            <div className="mt-2.5 space-y-2">
               {settlements.map((s) => (
                 <div
                   key={s.id}
-                  className="flex items-center justify-between rounded-xl bg-emerald-50/60 px-3 py-2 text-xs text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200"
+                  className="flex items-center justify-between rounded-2xl bg-[#C6D3C9] px-4 py-2.5 font-mono-tech text-xs text-[#141416]"
                 >
                   <span>
-                    <Check className="mr-1 inline h-3.5 w-3.5 text-emerald-600" />
+                    <Check className="mr-1.5 inline h-3.5 w-3.5" />
                     <strong>{memberMap.get(s.from_member_id)?.display_name}</strong> paid{' '}
                     <strong>{memberMap.get(s.to_member_id)?.display_name}</strong> (
                     {s.payment_method.toUpperCase()}
-                    {s.reference_note ? ` • ${s.reference_note}` : ''})
+                    {s.reference_note ? ` — ${s.reference_note}` : ''})
                   </span>
-                  <span className="font-mono font-bold">
+                  <span className="font-bold tabular-nums">
                     {formatMinorToCurrency(s.amount_minor, trip.base_currency)}
                   </span>
                 </div>
@@ -467,39 +516,39 @@ export function AnalyticsTab({
       </section>
 
       {/* Paid vs Consumed Table */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-          Paid vs. Actually Consumed
+      <section className="rounded-[28px] border border-white/10 bg-[#222225] p-5 text-white">
+        <h2 className="font-display text-lg font-bold uppercase tracking-[-0.02em]">
+          PAID VS. ACTUALLY CONSUMED
         </h2>
         <div className="mt-3 overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left font-mono-tech text-xs">
             <thead>
-              <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
-                <th className="py-2 pr-3 font-semibold">Member</th>
-                <th className="py-2 pr-3 font-semibold">Total Paid</th>
-                <th className="py-2 pr-3 font-semibold">Actual Consumed</th>
-                <th className="py-2 font-semibold">Net Balance (incl. settlements)</th>
+              <tr className="border-b border-white/10 text-[#9B9BA3]">
+                <th className="py-2.5 pr-3 font-semibold uppercase">Member</th>
+                <th className="py-2.5 pr-3 font-semibold uppercase">Total Paid</th>
+                <th className="py-2.5 pr-3 font-semibold uppercase">Actual Consumed</th>
+                <th className="py-2.5 font-semibold uppercase">Net Balance</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            <tbody className="divide-y divide-white/10">
               {analysis.balances.map((b) => (
                 <tr key={b.memberId}>
-                  <td className="py-2.5 pr-3 font-bold text-slate-900 dark:text-slate-100">
+                  <td className="py-3 pr-3 font-display text-sm font-bold text-white">
                     {b.displayName}
                   </td>
-                  <td className="py-2.5 pr-3 font-mono text-slate-700 dark:text-slate-300">
+                  <td className="py-3 pr-3 tabular-nums text-white/90">
                     {formatMinorToCurrency(b.expensePaidMinor, trip.base_currency)}
                   </td>
-                  <td className="py-2.5 pr-3 font-mono text-slate-700 dark:text-slate-300">
+                  <td className="py-3 pr-3 tabular-nums text-white/90">
                     {formatMinorToCurrency(b.expenseConsumedMinor, trip.base_currency)}
                   </td>
                   <td
-                    className={`py-2.5 font-mono font-bold ${
+                    className={`py-3 font-bold tabular-nums ${
                       b.netMinor > 0
-                        ? 'text-emerald-600'
+                        ? 'text-[#BCEBF3]'
                         : b.netMinor < 0
-                        ? 'text-rose-600'
-                        : 'text-slate-500'
+                        ? 'text-[#FA6754]'
+                        : 'text-[#9B9BA3]'
                     }`}
                   >
                     {b.netMinor > 0 ? '+' : ''}
@@ -514,39 +563,39 @@ export function AnalyticsTab({
 
       {/* Charts Grid with Accessible "Show as Table" Toggles */}
       {expenses.length > 0 && (
-        <div className="grid gap-5 lg:grid-cols-2">
+        <div className="grid gap-4 lg:grid-cols-2">
           {/* Category Breakdown */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Category-Wise Breakdown
+          <div className="rounded-[28px] border border-white/10 bg-[#222225] p-5 text-white">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-base font-bold uppercase tracking-[-0.02em]">
+                CATEGORY BREAKDOWN
               </h3>
               <button
                 type="button"
                 onClick={() => toggleTableView('category')}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#2C2C30] px-3 py-1.5 font-mono-tech text-[11px] font-semibold text-[#BCEBF3] transition hover:bg-white hover:text-[#141416]"
               >
-                <Table2 className="h-3 w-3" />
+                <Table2 className="h-3.5 w-3.5" />
                 {tableViews.category ? 'Show Chart' : 'Show as Table'}
               </button>
             </div>
             {tableViews.category ? (
-              <table className="mt-3 w-full text-left text-xs">
+              <table className="mt-3 w-full text-left font-mono-tech text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-1.5">Category</th>
-                    <th className="py-1.5">Amount</th>
-                    <th className="py-1.5">Share</th>
+                  <tr className="border-b border-white/10 text-[#9B9BA3]">
+                    <th className="py-2">Category</th>
+                    <th className="py-2">Amount</th>
+                    <th className="py-2">Share</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                <tbody className="divide-y divide-white/10">
                   {categoryData.map((c) => (
                     <tr key={c.category}>
-                      <td className="py-1.5 font-semibold">{c.label}</td>
-                      <td className="py-1.5 font-mono">
+                      <td className="py-2 font-semibold text-white">{c.label}</td>
+                      <td className="py-2 tabular-nums">
                         {formatMinorToCurrency(c.amountMinor, trip.base_currency)}
                       </td>
-                      <td className="py-1.5">{c.percentage}%</td>
+                      <td className="py-2">{c.percentage}%</td>
                     </tr>
                   ))}
                 </tbody>
@@ -565,12 +614,22 @@ export function AnalyticsTab({
                       outerRadius={84}
                       paddingAngle={3}
                     >
-                      {categoryData.map((entry) => (
-                        <Cell key={entry.category} fill={CATEGORY_COLORS[entry.category]} />
+                      {categoryData.map((entry, idx) => (
+                        <Cell
+                          key={entry.category}
+                          fill={CHART_PALETTE[idx % CHART_PALETTE.length]}
+                        />
                       ))}
                     </Pie>
-                    <Tooltip />
-                    <Legend />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#141416',
+                        borderColor: 'rgba(255,255,255,0.12)',
+                        borderRadius: '14px',
+                        color: '#FFFFFF',
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '11px', color: '#9B9BA3' }} />
                   </PieChart>
                 </ResponsiveContainer>
               </div>
@@ -578,37 +637,37 @@ export function AnalyticsTab({
           </div>
 
           {/* Day-wise Spending Trend */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Day-Wise Spending Trend
+          <div className="rounded-[28px] border border-white/10 bg-[#222225] p-5 text-white">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-base font-bold uppercase tracking-[-0.02em]">
+                DAY-WISE SPENDING TREND
               </h3>
               <button
                 type="button"
                 onClick={() => toggleTableView('day')}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#2C2C30] px-3 py-1.5 font-mono-tech text-[11px] font-semibold text-[#BCEBF3] transition hover:bg-white hover:text-[#141416]"
               >
-                <Table2 className="h-3 w-3" />
+                <Table2 className="h-3.5 w-3.5" />
                 {tableViews.day ? 'Show Chart' : 'Show as Table'}
               </button>
             </div>
             {tableViews.day ? (
-              <table className="mt-3 w-full text-left text-xs">
+              <table className="mt-3 w-full text-left font-mono-tech text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-1.5">Date</th>
-                    <th className="py-1.5">Day Spend</th>
-                    <th className="py-1.5">Cumulative</th>
+                  <tr className="border-b border-white/10 text-[#9B9BA3]">
+                    <th className="py-2">Date</th>
+                    <th className="py-2">Day Spend</th>
+                    <th className="py-2">Cumulative</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                <tbody className="divide-y divide-white/10">
                   {dayData.map((d) => (
                     <tr key={d.date}>
-                      <td className="py-1.5 font-semibold">{d.date}</td>
-                      <td className="py-1.5 font-mono">
+                      <td className="py-2 font-semibold text-white">{d.date}</td>
+                      <td className="py-2 tabular-nums">
                         {formatMinorToCurrency(d.amountMinor, trip.base_currency)}
                       </td>
-                      <td className="py-1.5 font-mono">
+                      <td className="py-2 tabular-nums">
                         {formatMinorToCurrency(d.cumulativeMinor, trip.base_currency)}
                       </td>
                     </tr>
@@ -619,16 +678,25 @@ export function AnalyticsTab({
               <div className="mt-3 h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={dayData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} />
-                    <Tooltip />
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
+                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#9B9BA3' }} />
+                    <YAxis tick={{ fontSize: 11, fill: '#9B9BA3' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#141416',
+                        borderColor: 'rgba(255,255,255,0.12)',
+                        borderRadius: '14px',
+                        color: '#FFFFFF',
+                      }}
+                    />
                     <Area
                       type="monotone"
                       dataKey="amountMajor"
                       name="Daily Spend"
-                      stroke="#4f46e5"
-                      fill="#c7d2fe"
+                      stroke="#FA6754"
+                      strokeWidth={2.5}
+                      fill="#7B7FF6"
+                      fillOpacity={0.45}
                     />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -637,37 +705,37 @@ export function AnalyticsTab({
           </div>
 
           {/* Paid vs Consumed Chart */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Paid vs. Consumed Comparison
+          <div className="rounded-[28px] border border-white/10 bg-[#222225] p-5 text-white">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-base font-bold uppercase tracking-[-0.02em]">
+                PAID VS. CONSUMED COMPARISON
               </h3>
               <button
                 type="button"
                 onClick={() => toggleTableView('paid')}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#2C2C30] px-3 py-1.5 font-mono-tech text-[11px] font-semibold text-[#BCEBF3] transition hover:bg-white hover:text-[#141416]"
               >
-                <Table2 className="h-3 w-3" />
+                <Table2 className="h-3.5 w-3.5" />
                 {tableViews.paid ? 'Show Chart' : 'Show as Table'}
               </button>
             </div>
             {tableViews.paid ? (
-              <table className="mt-3 w-full text-left text-xs">
+              <table className="mt-3 w-full text-left font-mono-tech text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
-                    <th className="py-1.5">Member</th>
-                    <th className="py-1.5">Paid</th>
-                    <th className="py-1.5">Consumed</th>
+                  <tr className="border-b border-white/10 text-[#9B9BA3]">
+                    <th className="py-2">Member</th>
+                    <th className="py-2">Paid</th>
+                    <th className="py-2">Consumed</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                <tbody className="divide-y divide-white/10">
                   {analysis.balances.map((b) => (
                     <tr key={b.memberId}>
-                      <td className="py-1.5 font-semibold">{b.displayName}</td>
-                      <td className="py-1.5 font-mono">
+                      <td className="py-2 font-semibold text-white">{b.displayName}</td>
+                      <td className="py-2 tabular-nums">
                         {formatMinorToCurrency(b.expensePaidMinor, trip.base_currency)}
                       </td>
-                      <td className="py-1.5 font-mono">
+                      <td className="py-2 tabular-nums">
                         {formatMinorToCurrency(b.expenseConsumedMinor, trip.base_currency)}
                       </td>
                     </tr>
@@ -678,13 +746,20 @@ export function AnalyticsTab({
               <div className="mt-3 h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={paidVsConsumed}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} />
-                    <Tooltip />
-                    <Legend />
-                    <Bar dataKey="Paid" fill="#10b981" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="Consumed" fill="#4f46e5" radius={[6, 6, 0, 0]} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
+                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#9B9BA3' }} />
+                    <YAxis tick={{ fontSize: 11, fill: '#9B9BA3' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#141416',
+                        borderColor: 'rgba(255,255,255,0.12)',
+                        borderRadius: '14px',
+                        color: '#FFFFFF',
+                      }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '11px', color: '#9B9BA3' }} />
+                    <Bar dataKey="Paid" fill="#C6D3C9" radius={[8, 8, 0, 0]} />
+                    <Bar dataKey="Consumed" fill="#FA6754" radius={[8, 8, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -693,33 +768,33 @@ export function AnalyticsTab({
 
           {/* Cost Per Stop Chart */}
           {stopData.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  Cost Per Stop
+            <div className="rounded-[28px] border border-white/10 bg-[#222225] p-5 text-white">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-base font-bold uppercase tracking-[-0.02em]">
+                  COST PER STOP
                 </h3>
                 <button
                   type="button"
                   onClick={() => toggleTableView('stop')}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#2C2C30] px-3 py-1.5 font-mono-tech text-[11px] font-semibold text-[#BCEBF3] transition hover:bg-white hover:text-[#141416]"
                 >
-                  <Table2 className="h-3 w-3" />
+                  <Table2 className="h-3.5 w-3.5" />
                   {tableViews.stop ? 'Show Chart' : 'Show as Table'}
                 </button>
               </div>
               {tableViews.stop ? (
-                <table className="mt-3 w-full text-left text-xs">
+                <table className="mt-3 w-full text-left font-mono-tech text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 text-slate-500">
-                      <th className="py-1.5">Stop</th>
-                      <th className="py-1.5">Spend</th>
+                    <tr className="border-b border-white/10 text-[#9B9BA3]">
+                      <th className="py-2">Stop</th>
+                      <th className="py-2">Spend</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  <tbody className="divide-y divide-white/10">
                     {stopData.map((s) => (
                       <tr key={s.stopId}>
-                        <td className="py-1.5 font-semibold">{s.stopName}</td>
-                        <td className="py-1.5 font-mono">
+                        <td className="py-2 font-semibold text-white">{s.stopName}</td>
+                        <td className="py-2 tabular-nums">
                           {formatMinorToCurrency(s.amountMinor, trip.base_currency)}
                         </td>
                       </tr>
@@ -730,15 +805,22 @@ export function AnalyticsTab({
                 <div className="mt-3 h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={stopData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="stopName" tick={{ fontSize: 11 }} />
-                      <YAxis tick={{ fontSize: 11 }} />
-                      <Tooltip />
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
+                      <XAxis dataKey="stopName" tick={{ fontSize: 11, fill: '#9B9BA3' }} />
+                      <YAxis tick={{ fontSize: 11, fill: '#9B9BA3' }} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: '#141416',
+                          borderColor: 'rgba(255,255,255,0.12)',
+                          borderRadius: '14px',
+                          color: '#FFFFFF',
+                        }}
+                      />
                       <Bar
                         dataKey="amountMajor"
                         name="Stop Spend"
-                        fill="#0284c7"
-                        radius={[6, 6, 0, 0]}
+                        fill="#BCEBF3"
+                        radius={[8, 8, 0, 0]}
                       />
                     </BarChart>
                   </ResponsiveContainer>

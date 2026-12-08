@@ -3,16 +3,17 @@
 import {
   AlertCircle,
   AlertTriangle,
-  Camera,
   ChevronDown,
   ChevronUp,
   ListChecks,
-  Sparkles,
-  Wand2,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ExternalExpensePrefill } from '@/components/ExpensesTab';
+import { ReceiptScanPanel } from '@/components/ReceiptScanPanel';
+import { useDialogA11y } from '@/hooks/useDialogA11y';
 import type { SaveExpensePayload } from '@/hooks/useTripData';
+import { getLocalIsoDate } from '@/lib/date';
 import { evaluateMemberEligibility } from '@/lib/finance/eligibility';
 import {
   computeEqualSplits,
@@ -47,6 +48,7 @@ interface ExpenseDrawerProps {
   editingExpense?: Expense | null;
   existingSplits?: ExpenseSplit[];
   existingExpenses?: Expense[];
+  initialPrefill?: ExternalExpensePrefill | null;
   onSave: (payload: SaveExpensePayload) => Promise<boolean>;
 }
 
@@ -70,11 +72,12 @@ export function ExpenseDrawer({
   editingExpense,
   existingSplits = [],
   existingExpenses = [],
+  initialPrefill = null,
   onSave,
 }: ExpenseDrawerProps) {
   const initialDate = (() => {
     if (editingExpense) return editingExpense.expense_date;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getLocalIsoDate();
     return today >= trip.start_date && today <= trip.end_date ? today : trip.start_date;
   })();
 
@@ -82,26 +85,43 @@ export function ExpenseDrawer({
     ? existingSplits.filter((s) => s.expense_id === editingExpense.id)
     : [];
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const matchedPrefillPayer = initialPrefill?.payerHint
+    ? members.find(
+        (m) => m.display_name.toLowerCase() === initialPrefill.payerHint!.toLowerCase()
+      )?.id
+    : undefined;
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogA11y(open, dialogRef, onClose);
 
   const [nlText, setNlText] = useState('');
   const [nlLoading, setNlLoading] = useState(false);
   const [scanLoading, setScanLoading] = useState(false);
-  const [scanNotice, setScanNotice] = useState<string | null>(null);
+  const [scanNotice, setScanNotice] = useState<string | null>(
+    initialPrefill?.openScanner
+      ? 'Tap "Scan Bill / Receipt" below to upload a receipt photo for automatic line-item extraction.'
+      : null
+  );
 
-  const [title, setTitle] = useState(editingExpense?.title ?? '');
+  const [title, setTitle] = useState(editingExpense?.title ?? initialPrefill?.title ?? '');
   const [amountInput, setAmountInput] = useState(
-    editingExpense ? (editingExpense.original_amount_minor / 100).toFixed(2) : ''
+    editingExpense
+      ? (editingExpense.original_amount_minor / 100).toFixed(2)
+      : initialPrefill?.amount ?? ''
   );
   const [currency, setCurrency] = useState(
     editingExpense?.original_currency ?? trip.base_currency
   );
   const [fxRate, setFxRate] = useState(editingExpense ? String(editingExpense.fx_rate) : '1');
-  const [category, setCategory] = useState<ExpenseCategory>(editingExpense?.category ?? 'food');
+  const [category, setCategory] = useState<ExpenseCategory>(
+    editingExpense?.category ?? initialPrefill?.category ?? 'food'
+  );
   const [expenseDate, setExpenseDate] = useState(initialDate);
   const [stopId, setStopId] = useState<string>(editingExpense?.stop_id ?? '');
   const [paidBy, setPaidBy] = useState(
-    editingExpense?.paid_by_member_id ?? (defaultPayerId || members[0]?.id || '')
+    editingExpense?.paid_by_member_id ??
+      matchedPrefillPayer ??
+      (defaultPayerId || members[0]?.id || '')
   );
   const [splitType, setSplitType] = useState<SplitType>(
     editingExpense?.split_type ?? 'equal'
@@ -132,7 +152,6 @@ export function ExpenseDrawer({
     return map;
   });
 
-  // Itemized receipt splitter state
   const [itemizedMode, setItemizedMode] = useState(false);
   const [lineItems, setLineItems] = useState<ScannedLineItem[]>([]);
 
@@ -145,7 +164,6 @@ export function ExpenseDrawer({
     [members, expenseDate, isFixedCost, trip.start_date]
   );
 
-  // Keyless Frankfurter FX lookup when currency differs from trip.base_currency
   useEffect(() => {
     if (!open) return;
     if (currency.toUpperCase() === trip.base_currency.toUpperCase()) return;
@@ -171,7 +189,6 @@ export function ExpenseDrawer({
   const eligibleItems = eligibilityList.filter((item) => item.eligible);
   const excludedItems = eligibilityList.filter((item) => !item.eligible);
 
-  // Compute deterministic base minor preview
   let originalMinor = 0;
   let baseMinor = 0;
   let amountValid = false;
@@ -189,7 +206,6 @@ export function ExpenseDrawer({
     amountValid = false;
   }
 
-  // Non-blocking duplicate expense check (same amount & category logged in last 2 hours)
   const duplicateMatch = useMemoDuplicateCheck(
     editingExpense,
     existingExpenses,
@@ -199,13 +215,11 @@ export function ExpenseDrawer({
 
   if (!open) return null;
 
-  // Compute deterministic split preview (including Itemized Receipt Mode with proportional tax/tip!)
   const seedKey = editingExpense?.id ?? `${title}-${expenseDate}-${baseMinor}`;
   let previewSplits = new Map<string, number>();
   let exactValidation = { valid: true, sumMinor: 0, deltaMinor: 0 };
 
   if (amountValid && itemizedMode && lineItems.length > 0) {
-    // Deterministic per-item equal splits, then proportional tax/tip allocation via computeWeightedSplits
     const memberSubtotals = new Map<string, number>();
     for (const item of lineItems) {
       if (item.amountMinor <= 0 || item.assigneeIds.length === 0) continue;
@@ -402,9 +416,7 @@ export function ExpenseDrawer({
       return;
     }
 
-    const participantIds = itemizedMode
-      ? [...previewSplits.keys()]
-      : [...selectedIds];
+    const participantIds = itemizedMode ? [...previewSplits.keys()] : [...selectedIds];
 
     if (participantIds.length === 0) {
       setFormError(
@@ -461,96 +473,74 @@ export function ExpenseDrawer({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-xs sm:items-center sm:p-4">
-      <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl dark:bg-slate-900 sm:rounded-3xl sm:p-6">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-            {editingExpense ? 'Edit Expense' : 'Add Shared Expense'}
-          </h2>
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#141416]/80 p-0 sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={editingExpense ? 'Edit Expense' : 'Add Shared Expense'}
+    >
+      <div
+        ref={dialogRef}
+        className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-[28px] border border-white/10 bg-[#222225] p-5 text-white sm:rounded-[28px] sm:p-6"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <span className="inline-flex rounded-full bg-[#FA6754] px-3 py-0.5 font-mono-tech text-[10px] font-bold uppercase text-[#141416]">
+              ZERO-DRIFT INTEGER SPLIT
+            </span>
+            <h2 className="mt-1.5 font-display text-xl font-bold uppercase tracking-[-0.02em] text-white">
+              {editingExpense ? 'EDIT EXPENSE' : 'ADD SHARED EXPENSE'}
+            </h2>
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close expense drawer"
-            className="rounded-xl p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#2C2C30] text-white transition hover:bg-white hover:text-[#141416] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#BCEBF3]"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Quick NL Draft + Scan Bill / Receipt */}
         {!editingExpense && (
-          <div className="mt-3 space-y-2">
-            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-100 bg-indigo-50/60 p-2.5 dark:border-indigo-900 dark:bg-indigo-950/40">
-              <Sparkles className="h-4 w-4 shrink-0 text-indigo-600" />
-              <input
-                type="text"
-                value={nlText}
-                onChange={(e) => setNlText(e.target.value)}
-                placeholder='Quick draft: "Riya paid 2400 for Jaipur dinner"'
-                className="min-w-0 flex-1 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 outline-none dark:text-slate-100"
-              />
-              <button
-                type="button"
-                onClick={handleNlDraft}
-                disabled={nlLoading || !nlText.trim()}
-                className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-2.5 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50"
-              >
-                <Wand2 className="h-3 w-3" />
-                {nlLoading ? 'Parsing...' : 'Fill'}
-              </button>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleReceiptUpload(file);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={scanLoading}
-                className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300"
-              >
-                <Camera className="h-3.5 w-3.5" />
-                {scanLoading ? 'Scanning...' : 'Scan Bill / Receipt'}
-              </button>
-            </div>
-
-            {scanNotice && (
-              <p className="rounded-xl bg-sky-50 px-3 py-2 text-[11px] font-medium text-sky-900 dark:bg-sky-950 dark:text-sky-200">
-                {scanNotice}
-              </p>
-            )}
-          </div>
+          <ReceiptScanPanel
+            nlText={nlText}
+            nlLoading={nlLoading}
+            scanLoading={scanLoading}
+            scanNotice={scanNotice}
+            highlightScanner={Boolean(initialPrefill?.openScanner)}
+            onNlTextChange={setNlText}
+            onRunNlDraft={handleNlDraft}
+            onUploadReceipt={(file) => void handleReceiptUpload(file)}
+          />
         )}
 
         {formError && (
-          <div className="mt-3 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800">
+          <div
+            role="alert"
+            className="mt-3 flex items-center gap-2 rounded-2xl bg-[#FA6754] px-3.5 py-2.5 font-mono-tech text-xs font-semibold text-[#141416]"
+          >
             <AlertCircle className="h-4 w-4 shrink-0" />
             {formError}
           </div>
         )}
 
         {duplicateMatch && (
-          <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+          <div className="mt-3 flex items-center gap-2 rounded-2xl bg-[#FCD866] px-3.5 py-2.5 font-mono-tech text-xs font-semibold text-[#141416]">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>
               Possible duplicate: &ldquo;{duplicateMatch.title}&rdquo; (
-              {formatMinorToCurrency(duplicateMatch.amount_minor, trip.base_currency)}) was logged recently.
+              {formatMinorToCurrency(duplicateMatch.amount_minor, trip.base_currency)}) was logged
+              recently.
             </span>
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          {/* 3-Tap Mobile Priority Row: Amount -> Title -> Currency */}
           <div className="grid gap-3 sm:grid-cols-12">
             <div className="sm:col-span-4">
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label className="mb-1 block font-mono-tech text-[11px] font-medium uppercase text-[#9B9BA3]">
                 Amount ({currency})
               </label>
               <input
@@ -562,12 +552,12 @@ export function ExpenseDrawer({
                 value={amountInput}
                 onChange={(e) => setAmountInput(e.target.value)}
                 placeholder="2400"
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-base font-bold outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-3.5 py-2.5 font-display text-base font-bold text-white outline-none focus:border-[#BCEBF3]"
               />
             </div>
 
             <div className="sm:col-span-6">
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label className="mb-1 block font-mono-tech text-[11px] font-medium uppercase text-[#9B9BA3]">
                 Title
               </label>
               <input
@@ -576,12 +566,12 @@ export function ExpenseDrawer({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g., Jaipur Dinner"
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-3.5 py-2.5 font-mono-tech text-sm text-white placeholder:text-[#9B9BA3] outline-none focus:border-[#BCEBF3]"
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label className="mb-1 block font-mono-tech text-[11px] font-medium uppercase text-[#9B9BA3]">
                 Curr
               </label>
               <select
@@ -593,7 +583,7 @@ export function ExpenseDrawer({
                     setFxRate('1');
                   }
                 }}
-                className="w-full rounded-xl border border-slate-200 bg-white px-2 py-2.5 text-sm outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-2 py-2.5 font-mono-tech text-sm text-white outline-none"
               >
                 <option value={trip.base_currency}>{trip.base_currency}</option>
                 {['INR', 'USD', 'EUR', 'GBP', 'THB', 'AED', 'JPY']
@@ -608,7 +598,7 @@ export function ExpenseDrawer({
           </div>
 
           {currency.toUpperCase() !== trip.base_currency.toUpperCase() && amountValid && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-900">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#BCEBF3] px-3.5 py-2.5 font-mono-tech text-xs text-[#141416]">
               <span>
                 FX Rate: 1 {currency} ={' '}
                 <input
@@ -616,25 +606,23 @@ export function ExpenseDrawer({
                   step="0.0001"
                   value={effectiveFxRate}
                   onChange={(e) => setFxRate(e.target.value)}
-                  className="w-20 rounded border border-sky-200 bg-white px-1.5 py-0.5 text-xs font-semibold"
+                  className="w-20 rounded-lg bg-white px-2 py-0.5 text-xs font-bold text-[#141416]"
                 />{' '}
                 {trip.base_currency}
               </span>
-              <strong>
-                Converted: {formatMinorToCurrency(baseMinor, trip.base_currency)}
-              </strong>
+              <strong>Converted: {formatMinorToCurrency(baseMinor, trip.base_currency)}</strong>
             </div>
           )}
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label className="mb-1 block font-mono-tech text-[11px] font-medium uppercase text-[#9B9BA3]">
                 Category
               </label>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-3 py-2.5 font-mono-tech text-xs text-white outline-none"
               >
                 {CATEGORIES.map((c) => (
                   <option key={c.value} value={c.value}>
@@ -645,7 +633,7 @@ export function ExpenseDrawer({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label className="mb-1 block font-mono-tech text-[11px] font-medium uppercase text-[#9B9BA3]">
                 Date
               </label>
               <input
@@ -657,18 +645,18 @@ export function ExpenseDrawer({
                   setExpenseDate(nextDate);
                   applyEligibilityAutoSelect(nextDate, isFixedCost);
                 }}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-3 py-2.5 font-mono-tech text-xs text-white outline-none"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label className="mb-1 block font-mono-tech text-[11px] font-medium uppercase text-[#9B9BA3]">
                 Paid By
               </label>
               <select
                 value={paidBy}
                 onChange={(e) => setPaidBy(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-3 py-2.5 font-mono-tech text-xs text-white outline-none"
               >
                 {members.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -681,13 +669,13 @@ export function ExpenseDrawer({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label className="mb-1 block font-mono-tech text-[11px] font-medium uppercase text-[#9B9BA3]">
                 Linked Stop (Optional)
               </label>
               <select
                 value={stopId}
                 onChange={(e) => setStopId(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-3 py-2.5 font-mono-tech text-xs text-white outline-none"
               >
                 <option value="">General / Trip-wide</option>
                 {stops.map((s) => (
@@ -698,7 +686,7 @@ export function ExpenseDrawer({
               </select>
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2.5 self-end rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+            <label className="flex cursor-pointer items-center gap-2.5 self-end rounded-2xl border border-white/10 bg-[#2C2C30] px-3.5 py-2.5 font-mono-tech text-xs text-white">
               <input
                 type="checkbox"
                 checked={isFixedCost}
@@ -707,39 +695,35 @@ export function ExpenseDrawer({
                   setIsFixedCost(nextFixed);
                   applyEligibilityAutoSelect(expenseDate, nextFixed);
                 }}
-                className="h-4 w-4 rounded accent-indigo-600"
+                className="h-4 w-4 rounded accent-[#FA6754]"
               />
-              <span>Inherent / Fixed Advance Cost (Hotel, Tickets)</span>
+              <span>Fixed Advance Cost (Hotel, Tickets)</span>
             </label>
           </div>
 
-          {/* Itemized Receipt Assignment Toggle */}
           {lineItems.length > 0 && (
-            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-3 dark:border-indigo-900 dark:bg-indigo-950/30">
+            <div className="rounded-[22px] bg-[#7B7FF6] p-3.5 text-white">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-900 dark:text-indigo-200">
-                  <ListChecks className="h-4 w-4 text-indigo-600" />
+                <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold uppercase">
+                  <ListChecks className="h-4 w-4" />
                   Assign Items to People ({lineItems.length})
                 </span>
                 <button
                   type="button"
                   onClick={() => setItemizedMode((v) => !v)}
-                  className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white"
+                  className="rounded-full bg-white px-3 py-1 font-display text-[11px] font-bold uppercase text-[#141416]"
                 >
-                  {itemizedMode ? 'Switch to Standard Split' : 'Assign Items'}
+                  {itemizedMode ? 'Standard Split' : 'Assign Items'}
                 </button>
               </div>
 
               {itemizedMode && (
-                <div className="mt-2.5 space-y-2">
+                <div className="mt-3 space-y-2">
                   {lineItems.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                    >
-                      <div className="flex items-center justify-between font-bold text-slate-900 dark:text-slate-100">
+                    <div key={item.id} className="rounded-2xl bg-[#222225] p-3 text-xs">
+                      <div className="flex items-center justify-between font-bold text-white">
                         <span>{item.name}</span>
-                        <span className="font-mono">
+                        <span className="font-mono-tech text-[#BCEBF3]">
                           {formatMinorToCurrency(item.amountMinor, trip.base_currency)}
                         </span>
                       </div>
@@ -751,10 +735,10 @@ export function ExpenseDrawer({
                               key={member.id}
                               type="button"
                               onClick={() => toggleLineItemAssignee(item.id, member.id)}
-                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                              className={`rounded-full px-2.5 py-0.5 font-mono-tech text-[11px] font-semibold transition ${
                                 assigned
-                                  ? 'bg-indigo-600 text-white'
-                                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                                  ? 'bg-[#FA6754] text-[#141416]'
+                                  : 'bg-[#2C2C30] text-[#9B9BA3] hover:text-white'
                               }`}
                             >
                               {member.display_name}
@@ -764,28 +748,28 @@ export function ExpenseDrawer({
                       </div>
                     </div>
                   ))}
-                  <p className="text-[11px] text-indigo-800 dark:text-indigo-300">
-                    Any tax/tip difference between line items and total is allocated proportionally via deterministic zero-drift rounding.
+                  <p className="font-mono-tech text-[11px] text-white/85">
+                    Any tax/tip difference between line items and total is allocated proportionally
+                    via deterministic zero-drift rounding.
                   </p>
                 </div>
               )}
             </div>
           )}
 
-          {/* Standard Split Type Selector */}
           {!itemizedMode && (
             <>
               <div>
                 <div className="mb-2 flex items-center justify-between">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label className="font-mono-tech text-[11px] font-medium uppercase text-[#9B9BA3]">
                     Split Type
                   </label>
                   {splitType === 'exact' && amountValid && (
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                      className={`rounded-full px-2.5 py-0.5 font-mono-tech text-[11px] font-semibold ${
                         exactValidation.valid
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-amber-50 text-amber-800'
+                          ? 'bg-[#C6D3C9] text-[#141416]'
+                          : 'bg-[#FCD866] text-[#141416]'
                       }`}
                     >
                       {exactValidation.valid
@@ -797,7 +781,7 @@ export function ExpenseDrawer({
                   )}
                 </div>
 
-                <div className="grid grid-cols-4 gap-1.5 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+                <div className="grid grid-cols-4 gap-1.5 rounded-full bg-[#2C2C30] p-1">
                   {(
                     [
                       { id: 'equal', label: 'Equal' },
@@ -810,10 +794,10 @@ export function ExpenseDrawer({
                       key={t.id}
                       type="button"
                       onClick={() => setSplitType(t.id)}
-                      className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                      className={`rounded-full py-1.5 font-display text-xs font-bold uppercase transition ${
                         splitType === t.id
-                          ? 'bg-white text-indigo-700 shadow-xs dark:bg-slate-900 dark:text-indigo-300'
-                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                          ? 'bg-[#BCEBF3] text-[#141416]'
+                          : 'text-[#9B9BA3] hover:text-white'
                       }`}
                     >
                       {t.label}
@@ -822,16 +806,15 @@ export function ExpenseDrawer({
                 </div>
               </div>
 
-              {/* Eligible Participants */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+                  <span className="font-mono-tech uppercase text-[#9B9BA3]">
                     Split Among ({selectedIds.size} selected)
                   </span>
                   <button
                     type="button"
                     onClick={() => setSelectedIds(new Set(eligibleItems.map((e) => e.member.id)))}
-                    className="font-semibold text-indigo-600 hover:underline"
+                    className="font-mono-tech font-semibold text-[#BCEBF3] hover:underline"
                   >
                     Select All Eligible
                   </button>
@@ -844,18 +827,18 @@ export function ExpenseDrawer({
                     return (
                       <div
                         key={member.id}
-                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                        className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 ${
                           checked
-                            ? 'border-indigo-200 bg-indigo-50/40 dark:border-indigo-800 dark:bg-indigo-950/30'
-                            : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800'
+                            ? 'border-[#7B7FF6] bg-[#2C2C30]'
+                            : 'border-white/10 bg-[#161618]'
                         }`}
                       >
-                        <label className="flex flex-1 cursor-pointer items-center gap-2.5 text-sm font-medium text-slate-800 dark:text-slate-100">
+                        <label className="flex flex-1 cursor-pointer items-center gap-2.5 font-display text-sm font-bold text-white">
                           <input
                             type="checkbox"
                             checked={checked}
                             onChange={() => toggleMember(member.id)}
-                            className="h-4 w-4 rounded accent-indigo-600"
+                            className="h-4 w-4 rounded accent-[#FA6754]"
                           />
                           <span>{member.display_name}</span>
                         </label>
@@ -872,7 +855,7 @@ export function ExpenseDrawer({
                               setExactInputs(next);
                             }}
                             placeholder="0.00"
-                            className="w-24 rounded-lg border border-slate-200 bg-white px-2 py-1 text-right text-xs font-semibold outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                            className="w-24 rounded-xl border border-white/10 bg-[#161618] px-2.5 py-1 text-right font-mono-tech text-xs font-semibold text-white outline-none"
                           />
                         )}
 
@@ -891,16 +874,16 @@ export function ExpenseDrawer({
                                 next.set(member.id, e.target.value);
                                 setWeightInputs(next);
                               }}
-                              className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1 text-right text-xs font-semibold outline-none dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                              className="w-16 rounded-xl border border-white/10 bg-[#161618] px-2 py-1 text-right font-mono-tech text-xs font-semibold text-white outline-none"
                             />
-                            <span className="text-[11px] text-slate-500">
+                            <span className="font-mono-tech text-[11px] text-[#9B9BA3]">
                               {splitType === 'shares' ? 'x' : '%'}
                             </span>
                           </div>
                         )}
 
                         {checked && amountValid && (
-                          <span className="min-w-[70px] text-right font-mono text-xs font-semibold text-slate-700 dark:text-slate-200">
+                          <span className="min-w-[72px] text-right font-mono-tech text-xs font-bold text-[#BCEBF3]">
                             {formatMinorToCurrency(share, trip.base_currency)}
                           </span>
                         )}
@@ -909,17 +892,16 @@ export function ExpenseDrawer({
                   })}
                 </div>
 
-                {/* Excluded Late Joiners / Early Leavers */}
                 {excludedItems.length > 0 && (
-                  <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-3 dark:border-amber-900 dark:bg-amber-950/30">
+                  <div className="rounded-[20px] bg-[#FCD866]/15 p-3 border border-[#FCD866]/40">
                     <button
                       type="button"
                       onClick={() => setShowExcluded((v) => !v)}
-                      className="flex w-full items-center justify-between text-left text-xs font-semibold text-amber-900 dark:text-amber-200"
+                      className="flex w-full items-center justify-between text-left font-mono-tech text-xs font-semibold text-[#FCD866]"
                     >
                       <span>
-                        Excluded by trip dates ({excludedItems.length}){' '}
-                        {isAdmin ? '• Admin override available' : ''}
+                        Excluded by trip dates ({excludedItems.length})
+                        {isAdmin ? ' (Admin override available)' : ''}
                       </span>
                       {showExcluded ? (
                         <ChevronUp className="h-4 w-4" />
@@ -936,24 +918,24 @@ export function ExpenseDrawer({
                           return (
                             <div
                               key={member.id}
-                              className="flex items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-white px-3 py-2 dark:border-amber-900 dark:bg-slate-900"
+                              className="flex items-center justify-between gap-2 rounded-2xl bg-[#222225] px-3 py-2"
                             >
-                              <label className="flex flex-1 items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
+                              <label className="flex flex-1 items-center gap-2 font-mono-tech text-xs text-white">
                                 <input
                                   type="checkbox"
                                   disabled={!isAdmin}
                                   checked={checked}
                                   onChange={() => toggleMember(member.id)}
-                                  className="h-4 w-4 rounded accent-amber-600 disabled:opacity-40"
+                                  className="h-4 w-4 rounded accent-[#FCD866] disabled:opacity-40"
                                 />
                                 <span>{member.display_name}</span>
-                                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                <span className="rounded-full bg-[#FCD866] px-2 py-0.5 text-[10px] font-bold text-[#141416]">
                                   {badgeText}
                                 </span>
                               </label>
 
                               {checked && amountValid && (
-                                <span className="font-mono text-xs font-semibold text-amber-900 dark:text-amber-200">
+                                <span className="font-mono-tech text-xs font-bold text-[#FCD866]">
                                   {formatMinorToCurrency(share, trip.base_currency)}
                                 </span>
                               )}
@@ -961,7 +943,7 @@ export function ExpenseDrawer({
                           );
                         })}
                         {!isAdmin && (
-                          <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                          <p className="font-mono-tech text-[11px] text-[#FCD866]">
                             Only the Trip Admin can explicitly override date exclusions.
                           </p>
                         )}
@@ -976,7 +958,7 @@ export function ExpenseDrawer({
           <button
             type="submit"
             disabled={saving}
-            className="w-full rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+            className="w-full rounded-full bg-[#FA6754] py-3.5 font-display text-sm font-bold uppercase tracking-wide text-[#141416] transition hover:opacity-90 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#BCEBF3]"
           >
             {saving
               ? 'Saving Expense...'
