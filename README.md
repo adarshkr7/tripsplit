@@ -59,7 +59,7 @@ Follow these 5 steps on **[tripsplit-sepia.vercel.app](https://tripsplit-sepia.v
 | **Code Quality** | Strict TypeScript (`tsc --noEmit`), framework-agnostic pure domain engine in [`src/lib/finance/`](src/lib/finance), reusable UI primitives in [`src/components/ui/Primitives.tsx`](src/components/ui/Primitives.tsx), ESLint (`0` errors / `0` warnings), and GitHub Actions CI (`npm run security:check` + build) gating every push/PR to `main`. |
 | **Security** | Scoped per-command PostgreSQL RLS across 15 public tables, `BEFORE UPDATE` trigger privilege-escalation guards (`003_security_hardening.sql`), RPC-only expense, activity & append-only reconciliation writes, shared-store Postgres API rate limiting (`429 + Retry-After`), HTTP `415` Content-Type & JPEG/PNG/WebP magic-byte verification, SSRF bounds checking, CSP/HSTS headers, and OWASP CWE-1236 CSV neutralization. |
 | **Efficiency** | Same-origin MapLibre Web Worker ([`public/maplibre-gl-worker.mjs`](public/maplibre-gl-worker.mjs)) keeping tile/vector parsing off the main thread, typed-array (`Float64Array`/`Int16Array`/`Int32Array`) bitmask DP for `k <= 16`, `O(1)` ASCII base-62 fractional-index stop insertion with collision healing, `Promise.all` parallel hydration, `useMemo` financial selectors, and `localStorage` offline caching. |
-| **Testing** | **89 Vitest tests across 11 files** (unit, strict date, integer receipt parsing/proration, FX micros, 3-way merge, SHA-256 ledger hash, category guess, settlement email, adversarial finance/API fuzzing & **2,500+** property trials), **PostgreSQL RLS Matrix & concurrency race suites** ([`rls-matrix.test.ts`](tests/integration/rls-matrix.test.ts), [`db-security-concurrency.test.ts`](tests/integration/db-security-concurrency.test.ts)), and **Playwright + `axe-core` WCAG 2.1 AA E2E suites** ([`tripsplit.spec.ts`](tests/e2e/tripsplit.spec.ts), [`a11y-devices.spec.ts`](tests/e2e/a11y-devices.spec.ts)). |
+| **Testing** | **93 Vitest tests across 12 files** (unit, strict date, integer receipt parsing/proration, expense form helpers, FX micros, 3-way merge, SHA-256 ledger hash, category guess, settlement email, adversarial finance/API fuzzing & **2,500+** property trials), **PostgreSQL RLS Matrix & concurrency race suites** ([`rls-matrix.test.ts`](tests/integration/rls-matrix.test.ts), [`db-security-concurrency.test.ts`](tests/integration/db-security-concurrency.test.ts)), and **Playwright + `axe-core` WCAG 2.1 AA E2E suites** ([`tripsplit.spec.ts`](tests/e2e/tripsplit.spec.ts), [`a11y-devices.spec.ts`](tests/e2e/a11y-devices.spec.ts)). |
 | **Accessibility** | WCAG AA contrast across dark `#161618` / `#222225` and pastel surfaces (`#FA6754`, `#BCEBF3`, `#C6D3C9`, `#FCD866`, `#7B7FF6`), Skip-to-Content link, keyboard Up/Down stop reordering, `Esc`-closable `role="dialog"` `aria-modal="true"` drawers, **Show as Table** toggles on charts, `prefers-reduced-motion` support, and `320px`/`375px` zero-overflow mobile layout. |
 
 ---
@@ -184,11 +184,11 @@ TripSplit/
 │   │   ├── auth/callback/route.ts        # Supabase PKCE OAuth callback & safe ?next redirect exchange
 │   │   └── api/                          # ai/* (scan-receipt, expense-draft, stop-guide, trip-recap), directions, nearby-landmarks, settlement-email
 │   ├── components/
-│   │   ├── ui/Primitives.tsx             # ActionCircleButton, BackCircleButton, FilterPill, NestedStatTile, MemberAvatar (Intl.Segmenter), PresentationFrameToggle
+│   │   ├── ui/Primitives.tsx & GoogleLinkButton.tsx # ActionCircleButton, FilterPill, NestedStatTile, MemberAvatar (Intl.Segmenter), GoogleLinkButton
 │   │   ├── illustrations/                # TripSplitLogo, TravelersHero, ReceiptLedgerArt, TripModeArt
 │   │   ├── OverviewBento.tsx             # 6-card overview dashboard, burn-rate gauge, spend chart/table & AI Copilot
 │   │   ├── RouteMap.tsx & RouteTab.tsx   # MapLibre Esri hybrid satellite map, per-stop tooltips, @dnd-kit + keyboard reorder, mid-route insert
-│   │   ├── ExpensesTab.tsx & ExpenseDrawer.tsx # Categories, Balance Time Slider, Audit Drawer, 3-way conflict modal, Quick Split Presets
+│   │   ├── ExpensesTab.tsx & ExpenseDrawer.tsx # Categories, Balance Time Slider, Audit Drawer, Quick Split Presets (+ ExpenseConflictModal.tsx)
 │   │   ├── QuickReceiptScanModal.tsx     # 1-tap Scan & Divide bill sheet (Equal Split / By Item + integer proration)
 │   │   ├── ActivityFeed.tsx              # Unified Asia/Kolkata live activity timeline tab
 │   │   ├── QrInviteModal.tsx             # Scannable QR invite pass + copy/Web Share dialog
@@ -198,7 +198,7 @@ TripSplit/
 │   │   └── StopGuideDrawer.tsx & PlaceAutocomplete.tsx # Centroid-biased Photon search, regional food & landmark city guide drawer
 │   ├── hooks/useTripData.ts              # 11-resource parallel hydration, Realtime channels, Presence, offline cache
 │   └── lib/
-│       ├── finance/                      # types, date, eligibility, splitter, receiptSplit, reconciliation, settlement, conflictMerge, categoryGuess, fx, fractional, haversine, analytics, csv, ledgerHash, settlementEmail, regionalFood, __tests__
+│       ├── finance/                      # types, date, eligibility, expenseForm, splitter, receiptSplit, reconciliation, settlement, conflictMerge, categoryGuess, fx, fractional, haversine, analytics, csv, ledgerHash, settlementEmail, regionalFood, __tests__
 │       ├── security/                     # apiGuard.ts, requestGuards.ts, __tests__/adversarial.test.ts
 │       ├── unicode.ts & date.ts          # Intl.Segmenter grapheme avatar helper & local ISO date helpers
 │       └── ai/staticGuides.ts            # Curated offline destination guides
@@ -253,7 +253,7 @@ Every pull request and push to `main` triggers [`.github/workflows/ci.yml`](.git
 | :--- | :--- |
 | `npx tsc --noEmit` | Full strict TypeScript static typecheck across `src/` & tests |
 | `npm run lint` | ESLint (`eslint-config-next`) with zero errors and zero warnings |
-| `npm test` | **89 Vitest tests** across 11 files: unit, strict date, receipt minor-unit parsing/proration, FX micros, 3-way conflict merge, SHA-256 ledger hash, category guess, settlement email, adversarial API/finance fuzzing & **2,500+** property trials |
+| `npm test` | **93 Vitest tests** across 12 files: unit, strict date, expense form helpers, receipt minor-unit parsing/proration, FX micros, 3-way conflict merge, SHA-256 ledger hash, category guess, settlement email, adversarial API/finance fuzzing & **2,500+** property trials |
 | `npm run security:check` | Scans `.next/static` client bundles and `NEXT_PUBLIC_*` vars for secret leaks, verifies CSP/HSTS/XFO headers in `next.config.ts`, and runs `npm audit --audit-level=high` |
 | `npm run test:integration` | Live PostgreSQL RLS matrix (6 contexts across public tables & RPCs), privilege-escalation blocks, atomic RPC rollbacks, rate limits & `Promise.all` stop/expense/claim concurrency races (requires `.env.local`) |
 | `npm run test:e2e` | Playwright E2E + `@axe-core/playwright` WCAG 2.1 AA audits across `320px`, `375px`, `768px`, and `1440px` viewports |
