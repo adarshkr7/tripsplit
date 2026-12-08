@@ -13,13 +13,18 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { QrInviteModal } from '@/components/QrInviteModal';
 import { ReconciliationPreviewModal } from '@/components/ReconciliationPreviewModal';
 import { MemberAvatar } from '@/components/ui/Primitives';
 import { useDialogA11y } from '@/hooks/useDialogA11y';
 import { getLocalIsoDate } from '@/lib/date';
-import { createClient } from '@/lib/supabase/client';
+import {
+  createClient,
+  getGoogleAuthStatus,
+  startGoogleAuth,
+  type GoogleAuthStatus,
+} from '@/lib/supabase/client';
 import type {
   Expense,
   ExpenseSplit,
@@ -86,6 +91,27 @@ export function MembersModal({
   const [emailDraft, setEmailDraft] = useState('');
   const [qrOpen, setQrOpen] = useState(false);
   const [linkStatus, setLinkStatus] = useState<string | null>(null);
+  const [googleStatus, setGoogleStatus] = useState<GoogleAuthStatus>({
+    linked: false,
+    email: null,
+    isAnonymous: true,
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    try {
+      const supabase = createClient();
+      void getGoogleAuthStatus(supabase).then((st) => {
+        if (!cancelled) setGoogleStatus(st);
+      });
+    } catch {
+      // Ignore if unconfigured
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   const [reconTarget, setReconTarget] = useState<TripMember | null>(null);
   const [reconLeftOverride, setReconLeftOverride] = useState<string | null | undefined>(undefined);
@@ -458,27 +484,30 @@ export function MembersModal({
         )}
 
         <div className="mt-4 border-t border-white/10 pt-3">
-          <button
-            type="button"
-            onClick={async () => {
-              setLinkStatus(null);
-              try {
+          {googleStatus.linked ? (
+            <div className="w-full rounded-full border border-[#C6D3C9]/40 bg-[#161618] px-3 py-2 text-center font-mono-tech text-xs font-semibold text-[#C6D3C9]">
+              Google Sync Active{googleStatus.email ? ` · ${googleStatus.email}` : ''}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={async () => {
+                setLinkStatus(null);
                 const supabase = createClient();
-                const { error } = await supabase.auth.linkIdentity({
-                  provider: 'google',
-                  options: { redirectTo: window.location.href },
-                });
-                if (error) {
-                  setLinkStatus('Google sign-in is not enabled on this Supabase project.');
+                const { errorMessage } = await startGoogleAuth(
+                  supabase,
+                  'link',
+                  `/trip/${trip.id}`
+                );
+                if (errorMessage) {
+                  setLinkStatus(errorMessage);
                 }
-              } catch {
-                setLinkStatus('Google account linking unavailable.');
-              }
-            }}
-            className="w-full rounded-full border border-white/15 bg-[#161618] py-2 font-mono-tech text-xs font-semibold text-[#BCEBF3] hover:bg-[#2C2C30]"
-          >
-            Link Google Account to Sync Across Devices
-          </button>
+              }}
+              className="w-full rounded-full border border-white/15 bg-[#161618] py-2 font-mono-tech text-xs font-semibold text-[#BCEBF3] hover:bg-[#2C2C30]"
+            >
+              Link Google Account to Sync Across Devices
+            </button>
+          )}
           {linkStatus && (
             <p className="mt-1.5 text-center font-mono-tech text-[11px] text-[#9B9BA3]">
               {linkStatus}

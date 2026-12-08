@@ -22,7 +22,7 @@ import { useDialogA11y } from '@/hooks/useDialogA11y';
 import { addLocalDaysIso, getLocalIsoDate } from '@/lib/date';
 import { parseCurrencyToMinor } from '@/lib/finance/splitter';
 import type { TravelMode } from '@/lib/finance/types';
-import { createClient, ensureAnonymousSession, getSupabaseConfig } from '@/lib/supabase/client';
+import { createClient, ensureAnonymousSession, getGoogleAuthStatus, getSupabaseConfig, startGoogleAuth, type GoogleAuthStatus } from '@/lib/supabase/client';
 import type { Trip } from '@/types/trip';
 
 export default function HomePage() {
@@ -36,6 +36,12 @@ export default function HomePage() {
   const [creating, setCreating] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [sageFrame, setSageFrame] = useState(false);
+  const [googleStatus, setGoogleStatus] = useState<GoogleAuthStatus>({
+    linked: false,
+    email: null,
+    isAnonymous: true,
+  });
+  const [authBusy, setAuthBusy] = useState(false);
 
   const [name, setName] = useState('');
   const [origin, setOrigin] = useState<PlaceSelection>({ name: '', lat: null, lng: null });
@@ -53,24 +59,43 @@ export default function HomePage() {
   // Esc, focus trap & return focus handled cleanly by useDialogA11y
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const authErr = params.get('auth_error');
+      if (authErr) {
+        queueMicrotask(() => setErrMsg(authErr));
+        params.delete('auth_error');
+        const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    }
     if (!isConfigured) return;
     let cancelled = false;
-    (async () => {
+    const supabase = createClient();
+    const loadAccountAndTrips = async () => {
       try {
-        const supabase = createClient();
         await ensureAnonymousSession(supabase);
-        const { data } = await supabase
-          .from('trips')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(6);
-        if (!cancelled && data) setRecentTrips(data as Trip[]);
+        const [status, tripsRes] = await Promise.all([
+          getGoogleAuthStatus(supabase),
+          supabase.from('trips').select('*').order('created_at', { ascending: false }).limit(6),
+        ]);
+        if (!cancelled) {
+          setGoogleStatus(status);
+          if (tripsRes.data) setRecentTrips(tripsRes.data as Trip[]);
+        }
       } catch {
         // Ignore initial load errors if migrations haven't run yet
       }
-    })();
+    };
+    void loadAccountAndTrips();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(() => {
+      void loadAccountAndTrips();
+    });
     return () => {
       cancelled = true;
+      subscription.unsubscribe();
     };
   }, [isConfigured]);
 
@@ -147,7 +172,7 @@ export default function HomePage() {
     >
       <main className="mx-auto max-w-[1360px] bg-[#161618] p-3.5 text-white sm:rounded-[32px] sm:border sm:border-white/10 sm:p-6 lg:p-8">
         {/* Top Bar */}
-        <header className="flex items-center justify-between gap-3 pb-4 sm:pb-6">
+        <header className="flex flex-wrap items-center justify-between gap-2.5 pb-4 sm:pb-6">
           <div className="flex items-center gap-2.5">
             <TripSplitLogo size={38} showWordmark />
             <span className="hidden rounded-full bg-[#222225] px-3 py-1 font-mono-tech text-[11px] text-[#BCEBF3] md:inline-block">
@@ -155,7 +180,49 @@ export default function HomePage() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {isConfigured &&
+              (googleStatus.linked ? (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={async () => {
+                    setAuthBusy(true);
+                    try {
+                      const supabase = createClient();
+                      await supabase.auth.signOut();
+                      await ensureAnonymousSession(supabase);
+                    } finally {
+                      setAuthBusy(false);
+                    }
+                  }}
+                  title={googleStatus.email ? `Signed in as ${googleStatus.email} (click to sign out)` : 'Sign out'}
+                  className="inline-flex max-w-[190px] items-center gap-1.5 rounded-full border border-white/15 bg-[#222225] px-3 py-2 font-mono-tech text-[11px] font-semibold text-[#C6D3C9] transition hover:bg-[#2C2C30] disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#BCEBF3]" />
+                  <span className="truncate">{googleStatus.email ?? 'Google Linked'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={authBusy}
+                  onClick={async () => {
+                    setAuthBusy(true);
+                    setErrMsg(null);
+                    const supabase = createClient();
+                    const { errorMessage } = await startGoogleAuth(supabase, 'signin', '/');
+                    if (errorMessage) {
+                      setErrMsg(errorMessage);
+                      setAuthBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#222225] px-3.5 py-2 font-mono-tech text-[11px] font-semibold text-[#BCEBF3] transition hover:bg-[#2C2C30] disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Sign in with</span>
+                  <span>Google</span>
+                </button>
+              ))}
             <PresentationFrameToggle
               sageFrame={sageFrame}
               onToggle={() => setSageFrame((v) => !v)}

@@ -181,6 +181,7 @@ TripSplit/
 │   │   ├── page.tsx                      # Landing bento, 1-click Rajasthan Demo CTA, Create Trip modal
 │   │   ├── join/[code]/page.tsx          # Placeholder member claim cards & invite link join flow
 │   │   ├── trip/[id]/page.tsx            # Desktop vertical rail, mobile bottom dock + Scan Bill CTA, persona bar, tabs
+│   │   ├── auth/callback/route.ts        # Supabase PKCE OAuth callback & safe ?next redirect exchange
 │   │   └── api/                          # ai/* (scan-receipt, expense-draft, stop-guide, trip-recap), directions, nearby-landmarks, settlement-email
 │   ├── components/
 │   │   ├── ui/Primitives.tsx             # ActionCircleButton, BackCircleButton, FilterPill, NestedStatTile, MemberAvatar (Intl.Segmenter), PresentationFrameToggle
