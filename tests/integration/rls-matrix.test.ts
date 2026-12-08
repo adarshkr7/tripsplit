@@ -92,12 +92,21 @@ describeBlock('Role × Table × Operation RLS Allow/Deny Matrix', () => {
   const createdTripIds: string[] = [];
 
   async function signAnon(): Promise<{ client: SupabaseClient; userId: string }> {
-    const client = createClient(SUPABASE_URL, SUPABASE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data, error } = await client.auth.signInAnonymously();
-    if (error || !data.user) throw new Error(`Anonymous sign-in failed: ${error?.message}`);
-    return { client, userId: data.user.id };
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const client = createClient(SUPABASE_URL, SUPABASE_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { data, error } = await client.auth.signInAnonymously();
+      if (!error && data.user) {
+        return { client, userId: data.user.id };
+      }
+      if (attempt < 3 && error?.message?.toLowerCase().includes('rate limit')) {
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        continue;
+      }
+      throw new Error(`Anonymous sign-in failed: ${error?.message}`);
+    }
+    throw new Error('Anonymous sign-in exhausted retries');
   }
 
   beforeAll(async () => {
@@ -231,21 +240,25 @@ describeBlock('Role × Table × Operation RLS Allow/Deny Matrix', () => {
 
   it('anon and outsider receive 0 rows (or 42501) on SELECT and are blocked on direct INSERT across all 13 tables', async () => {
     if (!HAS_DB) return;
-    for (const table of PUBLIC_TABLES) {
-      const { data: anonData, error: anonErr } = await anonClient.from(table).select('*').limit(1);
-      expect(
-        anonErr?.code === '42501' || (anonErr === null && (anonData ?? []).length === 0)
-      ).toBe(true);
-      const { error: anonInsErr } = await anonClient.from(table).insert({ trip_id: activeTripId });
-      expect(anonInsErr).not.toBeNull();
-
-      const { data: outData, error: outErr } = await outsiderClient.from(table).select('*').limit(1);
-      expect(outErr).toBeNull();
-      expect((outData ?? []).length).toBe(0);
-      const { error: outInsErr } = await outsiderClient.from(table).insert({ trip_id: activeTripId });
-      expect(outInsErr).not.toBeNull();
-    }
-  });
+    await Promise.all(
+      PUBLIC_TABLES.map(async (table) => {
+        const [{ data: anonData, error: anonErr }, { error: anonInsErr }, { data: outData, error: outErr }, { error: outInsErr }] =
+          await Promise.all([
+            anonClient.from(table).select('*').limit(1),
+            anonClient.from(table).insert({ trip_id: activeTripId }),
+            outsiderClient.from(table).select('*').limit(1),
+            outsiderClient.from(table).insert({ trip_id: activeTripId }),
+          ]);
+        expect(
+          anonErr?.code === '42501' || (anonErr === null && (anonData ?? []).length === 0)
+        ).toBe(true);
+        expect(anonInsErr).not.toBeNull();
+        expect(outErr).toBeNull();
+        expect((outData ?? []).length).toBe(0);
+        expect(outInsErr).not.toBeNull();
+      })
+    );
+  }, 30000);
 
   it('member can read active trip tables, while direct client writes to protected tables fail', async () => {
     if (!HAS_DB) return;

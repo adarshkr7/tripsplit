@@ -25,14 +25,29 @@ const SUPABASE_KEY =
   env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 async function createAuthedAnonClient(): Promise<{ client: SupabaseClient; userId: string }> {
-  const client = createClient(SUPABASE_URL, SUPABASE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  const { data, error } = await client.auth.signInAnonymously();
-  if (error || !data.user) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const client = createClient(SUPABASE_URL, SUPABASE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data, error } = await client.auth.signInAnonymously();
+    if (!error && data.user) {
+      return { client, userId: data.user.id };
+    }
+    if (attempt < 4 && error?.message?.toLowerCase().includes('rate limit')) {
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+      continue;
+    }
     throw new Error(`Anonymous sign-in failed: ${error?.message}`);
   }
-  return { client, userId: data.user.id };
+  throw new Error('Anonymous sign-in exhausted retries');
+}
+
+const sessionCache: Array<{ client: SupabaseClient; userId: string }> = [];
+async function getSessionAt(idx: number): Promise<{ client: SupabaseClient; userId: string }> {
+  while (sessionCache.length <= idx) {
+    sessionCache.push(await createAuthedAnonClient());
+  }
+  return sessionCache[idx];
 }
 
 describe('P0: PostgreSQL RLS Security, Atomic RPCs, Rollback & Concurrency', () => {
@@ -45,16 +60,16 @@ describe('P0: PostgreSQL RLS Security, Atomic RPCs, Rollback & Concurrency', () 
   const createdTripIds: string[] = [];
 
   beforeAll(async () => {
-    const a = await createAuthedAnonClient();
-    const b = await createAuthedAnonClient();
-    const c = await createAuthedAnonClient();
+    const a = await getSessionAt(0);
+    const b = await getSessionAt(1);
+    const c = await getSessionAt(2);
     adminClient = a.client;
     adminUid = a.userId;
     memberClient = b.client;
     memberUid = b.userId;
     outsiderClient = c.client;
     outsiderUid = c.userId;
-  }, 20000);
+  }, 30000);
 
   afterAll(async () => {
     for (const id of createdTripIds) {
@@ -464,8 +479,8 @@ describe('P0: PostgreSQL RLS Security, Atomic RPCs, Rollback & Concurrency', () 
 
 describe('Tier 0 DB Enhancements: Append-Only Reconciliation, Rate Limiter & Lifecycle Guards', () => {
   it('Tests apply_member_date_reconciliation, rate limiter RPC, and admin/member deletion guards', async () => {
-    const { client: adminSb } = await createAuthedAnonClient();
-    const { client: memberSb } = await createAuthedAnonClient();
+    const { client: adminSb } = await getSessionAt(0);
+    const { client: memberSb } = await getSessionAt(1);
 
     const { data: tripId } = await adminSb.rpc('create_trip_with_setup', {
       p_name: 'Tier0 Ledger Test',
@@ -646,8 +661,8 @@ describe('Tier 0 DB Enhancements: Append-Only Reconciliation, Rate Limiter & Lif
       expect(thirdIns.error).toBeNull();
 
       // 7. Concurrent placeholder claim race: exactly 1 succeeds, 1 fails
-      const { client: claimerA } = await createAuthedAnonClient();
-      const { client: claimerB } = await createAuthedAnonClient();
+      const { client: claimerA } = await getSessionAt(2);
+      const { client: claimerB } = await getSessionAt(3);
       const { data: phCreated } = await adminSb.rpc('add_placeholder_member', {
         p_trip_id: tripId,
         p_display_name: 'RaceGuest',
