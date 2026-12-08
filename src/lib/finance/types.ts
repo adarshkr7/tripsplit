@@ -151,6 +151,8 @@ export interface BilateralDebtEdge {
   inCycle: boolean;
 }
 
+export type AlgorithmUsed = 'exact_dp' | 'greedy' | 'heuristic' | 'budget_limited';
+
 export interface DebtSimplificationModel {
   balances: MemberBalance[];
   bilateralEdges: BilateralDebtEdge[];
@@ -158,7 +160,7 @@ export interface DebtSimplificationModel {
   transfers: TransferInstruction[];
   kActiveMembers: number;
   kSubgroups: number;
-  algorithmUsed: 'exact_dp' | 'greedy';
+  algorithmUsed: AlgorithmUsed;
 }
 
 export interface SettlementAnalysis {
@@ -170,6 +172,6 @@ export interface SettlementAnalysis {
   rawDebts: TransferInstruction[];
   kActiveMembers: number;
   kSubgroups: number;
-  algorithmUsed: 'exact_dp' | 'greedy';
+  algorithmUsed: AlgorithmUsed;
   totalTripSpendMinor: number;
 }

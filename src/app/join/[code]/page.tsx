@@ -6,7 +6,6 @@ import { useParams, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { TravelersHero } from '@/components/illustrations/TravelersHero';
 import { TripSplitLogo } from '@/components/illustrations/TripSplitLogo';
-import { getLocalIsoDate } from '@/lib/date';
 import { createClient, ensureAnonymousSession } from '@/lib/supabase/client';
 
 export default function JoinTripPage() {
@@ -16,7 +15,6 @@ export default function JoinTripPage() {
 
   const [displayName, setDisplayName] = useState('');
   const [upiId, setUpiId] = useState('');
-  const [joinedAt, setJoinedAt] = useState(() => getLocalIsoDate());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,7 +29,6 @@ export default function JoinTripPage() {
         p_join_code: code,
         p_display_name: displayName.trim(),
         p_upi_id: upiId.trim() || null,
-        p_joined_at: joinedAt,
       });
 
       if (rpcErr || !data?.trip_id) {
@@ -95,23 +92,6 @@ export default function JoinTripPage() {
                 placeholder="e.g., Neha"
                 className="w-full rounded-full border border-white/10 bg-[#2C2C30] px-4 py-2.5 font-mono-tech text-sm text-white placeholder:text-[#9B9BA3] outline-none focus:border-[#BCEBF3]"
               />
-            </div>
-
-            <div>
-              <label className="mb-1 block font-mono-tech text-[11px] uppercase text-[#9B9BA3]">
-                Join Date (Late-joiner shield starts from this date)
-              </label>
-              <input
-                type="date"
-                required
-                value={joinedAt}
-                onChange={(e) => setJoinedAt(e.target.value)}
-                className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-4 py-2.5 font-mono-tech text-sm text-white outline-none focus:border-[#BCEBF3]"
-              />
-              <p className="mt-1.5 font-mono-tech text-[11px] text-[#9B9BA3]">
-                Expenses dated before your join date will not charge you unless Admin explicitly
-                includes you.
-              </p>
             </div>
 
             <div>

@@ -429,8 +429,12 @@ export function AnalyticsTab({
               Computed deterministically with{' '}
               {analysis.algorithmUsed === 'exact_dp'
                 ? 'Exact Subset-Sum Partition DP (provably minimal transactions)'
-                : 'Greedy cash-flow matcher'}
-              .
+                : analysis.algorithmUsed === 'heuristic'
+                ? 'Multi-start greedy + bounded search (best-effort, not guaranteed minimal)'
+                : analysis.algorithmUsed === 'budget_limited'
+                ? 'Budget-limited search (best-effort within compute budget)'
+                : 'Greedy cash-flow matcher (not guaranteed minimal)'
+              }.
             </p>
           </div>
           {analysis.rawDebtCount > 0 && (
