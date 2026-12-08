@@ -27,11 +27,15 @@ function deterministicParseDraft(prompt: string, memberNames: string[]) {
   const payerHint =
     memberNames.find((name) => lower.includes(name.toLowerCase())) ?? null;
 
-  const cleanedTitle = prompt
+  let cleanedTitle = prompt
     .replace(/\bpaid\b/gi, '')
     .replace(/\bfor\b/gi, '')
-    .replace(/(?:rs\.?|inr|₹)?\s*\d+(?:[.,]\d{1,2})?/gi, '')
-    .trim();
+    .replace(/(?:rs\.?|inr|₹)?\s*\d+(?:[.,]\d{1,2})?/gi, '');
+
+  if (payerHint) {
+    cleanedTitle = cleanedTitle.replace(new RegExp(`\\b${payerHint}\\b`, 'gi'), '');
+  }
+  cleanedTitle = cleanedTitle.replace(/\s+/g, ' ').trim();
 
   return {
     title: cleanedTitle ? cleanedTitle.slice(0, 60) : 'Group Expense',
