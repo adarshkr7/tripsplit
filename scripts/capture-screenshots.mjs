@@ -57,9 +57,9 @@ async function main() {
     await page.screenshot({ path: path.join(OUT_DIR, 'overview-sage.png') });
     await page.getByRole('button', { name: /Switch to dark presentation frame/i }).click();
 
-    // 3. Route & Map tab
+    // 3. Route & Map tab (give Esri satellite & label tiles time to settle)
     await page.getByRole('tab', { name: 'Route & Map' }).first().click();
-    await page.waitForTimeout(1600);
+    await page.waitForTimeout(3000);
     await page.screenshot({ path: path.join(OUT_DIR, 'route-map.png') });
 
     // 4. Expenses tab + Balance Time Slider + Neha's "Why do I owe this?" Audit Drawer

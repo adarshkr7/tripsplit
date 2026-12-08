@@ -152,7 +152,7 @@ flowchart LR
 
 ```text
 TripSplit/
-├── .github/workflows/ci.yml              # CI: tsc, eslint, vitest, next build
+├── .github/workflows/ci.yml              # CI: tsc, eslint, vitest, security:check, next build
 ├── public/
 │   ├── manifest.json                     # PWA manifest
 │   └── maplibre-gl-worker.mjs            # Same-origin self-contained MapLibre worker
@@ -224,7 +224,7 @@ TripSplit/
 <details>
 <summary><strong>Efficiency & Accessibility Architecture Details</strong></summary>
 
-- **Performance & Concurrency:** Vector tile decoding runs inside a dedicated Web Worker ([`public/maplibre-gl-worker.mjs`](public/maplibre-gl-worker.mjs)); `useTripData.ts` hydrates 11 Supabase resources concurrently via `Promise.all` with `localStorage` offline snapshot caching; `solveMinimalSettlements` uses dense typed-array bitmask DP up to `k <= 16` with bounded operation guards; and stop insertions execute in `O(1)` via `COLLATE "C"` fractional keys.
+- **Performance & Concurrency:** MapLibre tile/worker processing runs inside a dedicated Web Worker ([`public/maplibre-gl-worker.mjs`](public/maplibre-gl-worker.mjs)); `useTripData.ts` hydrates 11 Supabase resources concurrently via `Promise.all` with `localStorage` offline snapshot caching; `solveMinimalSettlements` uses dense typed-array bitmask DP up to `k <= 16` with bounded operation guards; and stop insertions execute in `O(1)` via `COLLATE "C"` fractional keys.
 - **Accessibility & Responsive Design:** Includes a `Skip to content` landmark link, high-contrast `#141416` dark ink on pastel cards (`>= 4.5:1`), `focus-visible:ring-2` outlines, keyboard **Move Up / Move Down** stop reordering alongside drag-and-drop, `Esc`-closable `role="dialog"` `aria-modal="true"` drawers, **Show as Table** toggles on all data charts, SVG `aria-label` descriptions, `@media (prefers-reduced-motion: reduce)` CSS rules, and overflow-free layouts down to `320px`.
 
 </details>
@@ -247,7 +247,7 @@ TripSplit/
 
 ## Testing, Verification & CI
 
-Every pull request and push to `main` triggers [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`npx tsc --noEmit`, `npm run lint`, `npm test`, `npm run build`).
+Every pull request and push to `main` triggers [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`npx tsc --noEmit`, `npm run lint`, `npm test`, `npm run build`, `npm run security:check`).
 
 | Command | Verified Scope & Coverage |
 | :--- | :--- |
@@ -277,7 +277,7 @@ Every pull request and push to `main` triggers [`.github/workflows/ci.yml`](.git
    - `supabase/migrations/004_ledger_security_enhancements.sql`
    - `supabase/migrations/005_join_date_server_authoritative.sql`
    - `supabase/migrations/006_competitive_features_and_hardening.sql`
-4. **Enable Anonymous Sign-Ins** in Supabase Dashboard (**Authentication &rarr; Sign In / Providers &rarr; Allow anonymous sign-ins**).
+4. **Enable Anonymous Sign-Ins** (and optional **Google OAuth + Allow manual linking** with `/auth/callback` redirect URL) in Supabase Dashboard (**Authentication &rarr; Sign In / Providers**).
 5. **Run the development server:**
    ```bash
    npm run dev
