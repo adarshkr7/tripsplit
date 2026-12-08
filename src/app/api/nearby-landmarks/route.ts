@@ -118,11 +118,23 @@ export async function GET(req: Request) {
             .map((p: unknown) => {
               const page = p as Record<string, unknown>;
               const title = String(page.title ?? '');
-              const pageid = Number(page.pageid ?? 0);
-              const pLat = Number(page.lat ?? 0);
-              const pLon = Number(page.lon ?? 0);
+              const pageid = page.pageid == null ? NaN : Number(page.pageid);
+              const pLat = page.lat == null ? NaN : Number(page.lat);
+              const pLon = page.lon == null ? NaN : Number(page.lon);
               const dist = Number(page.dist ?? 0);
-              if (!title || !pageid || !pLat || !pLon) return null;
+              if (
+                !title ||
+                !Number.isInteger(pageid) ||
+                pageid <= 0 ||
+                !Number.isFinite(pLat) ||
+                !Number.isFinite(pLon) ||
+                pLat < -90 ||
+                pLat > 90 ||
+                pLon < -180 ||
+                pLon > 180
+              ) {
+                return null;
+              }
               return {
                 title,
                 pageid,

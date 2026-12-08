@@ -84,24 +84,45 @@ export async function POST(req: NextRequest) {
     status: m.status as 'active' | 'left',
   }));
 
-  const { data: expensesRaw } = await supabase
+  const { data: expensesRaw, error: expensesErr } = await supabase
     .from('expenses')
     .select('*')
     .eq('trip_id', body.tripId);
+  if (expensesErr) {
+    return NextResponse.json(
+      { error: 'Unable to load trip expenses for settlement summary.' },
+      { status: 500 }
+    );
+  }
   const expenseIds = (expensesRaw ?? []).map((e: Row) => String(e.id));
 
-  const { data: splitsRaw } = await supabase
-    .from('expense_splits')
-    .select('*')
-    .in('expense_id', expenseIds);
-  const { data: adjustmentsRaw } = await supabase
-    .from('expense_split_adjustments')
-    .select('*')
-    .eq('trip_id', body.tripId);
-  const { data: settlementsRaw } = await supabase
-    .from('settlements')
-    .select('*')
-    .eq('trip_id', body.tripId);
+  let splitsRaw: Row[] = [];
+  if (expenseIds.length > 0) {
+    const { data, error: splitsErr } = await supabase
+      .from('expense_splits')
+      .select('*')
+      .in('expense_id', expenseIds);
+    if (splitsErr) {
+      return NextResponse.json(
+        { error: 'Unable to load expense splits for settlement summary.' },
+        { status: 500 }
+      );
+    }
+    splitsRaw = (data ?? []) as Row[];
+  }
+
+  const [{ data: adjustmentsRaw, error: adjustmentsErr }, { data: settlementsRaw, error: settlementsErr }] =
+    await Promise.all([
+      supabase.from('expense_split_adjustments').select('*').eq('trip_id', body.tripId),
+      supabase.from('settlements').select('*').eq('trip_id', body.tripId),
+    ]);
+
+  if (adjustmentsErr || settlementsErr) {
+    return NextResponse.json(
+      { error: 'Unable to load adjustments or settlements for settlement summary.' },
+      { status: 500 }
+    );
+  }
 
   const expenses: Expense[] = (expensesRaw ?? []).map((e: Row) => ({
     id: String(e.id),

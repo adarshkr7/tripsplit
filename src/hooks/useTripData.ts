@@ -123,6 +123,23 @@ export function useTripData(tripId: string) {
         return;
       }
 
+      const partialError =
+        membersRes.error ??
+        stopsRes.error ??
+        legsRes.error ??
+        expensesRes.error ??
+        settlementsRes.error ??
+        reconRes.error ??
+        adjRes.error ??
+        commentsRes.error;
+      if (partialError) {
+        const msg = `Failed to load complete trip records: ${partialError.message}`;
+        setError(msg);
+        showToast('error', msg);
+        setLoading(false);
+        return;
+      }
+
       const expRows = (expensesRes.data ?? []) as Expense[];
       let splitRows: ExpenseSplit[] = [];
       if (expRows.length > 0) {
@@ -131,21 +148,19 @@ export function useTripData(tripId: string) {
           .from('expense_splits')
           .select('*')
           .in('expense_id', expIds);
+        if (splitsRes.error) {
+          const msg = `Failed to load expense splits: ${splitsRes.error.message}`;
+          setError(msg);
+          showToast('error', msg);
+          setLoading(false);
+          return;
+        }
         splitRows = (splitsRes.data ?? []) as ExpenseSplit[];
       }
 
       const loadedTrip = tripRes.data as Trip;
       const loadedMembers = (membersRes.data ?? []) as TripMember[];
 
-      setTrip(loadedTrip);
-      setMembers(loadedMembers);
-      setStops(sortStopsAscii((stopsRes.data ?? []) as RouteStop[]));
-      setLegs((legsRes.data ?? []) as RouteLeg[]);
-      setExpenses(expRows);
-      setSplits(splitRows);
-      setReconciliationEvents((reconRes.data ?? []) as ReconciliationEvent[]);
-      setAdjustments((adjRes.data ?? []) as ExpenseSplitAdjustment[]);
-      setComments((commentsRes.data ?? []) as ExpenseComment[]);
       let activityRows = (activitiesRes.data ?? []) as TripActivity[];
       if (activitiesRes.error) {
         setHasV5Schema(false);
@@ -155,10 +170,28 @@ export function useTripData(tripId: string) {
           .eq('trip_id', tripId)
           .order('created_at', { ascending: false })
           .limit(60);
+        if (legacyRes.error) {
+          const msg = `Failed to load trip activity feed: ${legacyRes.error.message}`;
+          setError(msg);
+          showToast('error', msg);
+          setLoading(false);
+          return;
+        }
         activityRows = (legacyRes.data ?? []) as TripActivity[];
       } else {
         setHasV5Schema(true);
       }
+
+      setError(null);
+      setTrip(loadedTrip);
+      setMembers(loadedMembers);
+      setStops(sortStopsAscii((stopsRes.data ?? []) as RouteStop[]));
+      setLegs((legsRes.data ?? []) as RouteLeg[]);
+      setExpenses(expRows);
+      setSplits(splitRows);
+      setReconciliationEvents((reconRes.data ?? []) as ReconciliationEvent[]);
+      setAdjustments((adjRes.data ?? []) as ExpenseSplitAdjustment[]);
+      setComments((commentsRes.data ?? []) as ExpenseComment[]);
       setSettlements((settlementsRes.data ?? []) as SettlementRecord[]);
       setActivities(activityRows);
       setIsOffline(false);
@@ -233,7 +266,7 @@ export function useTripData(tripId: string) {
     } finally {
       setLoading(false);
     }
-  }, [tripId]);
+  }, [showToast, tripId]);
 
   useEffect(() => {
     void Promise.resolve().then(() => fetchAll());
@@ -1078,15 +1111,13 @@ export function useTripData(tripId: string) {
         const { error: reopenErr } = await supabase.rpc('reopen_trip', {
           p_trip_id: trip.id,
         });
-        if (!reopenErr) {
-          await fetchAll();
-          showToast('success', 'Trip reopened');
-          return;
-        }
-        if (!reopenErr.message.includes('Could not find the function')) {
+        if (reopenErr) {
           showToast('error', reopenErr.message);
           return;
         }
+        await fetchAll();
+        showToast('success', 'Trip reopened');
+        return;
       }
 
       const { data, error: updErr } = await supabase
