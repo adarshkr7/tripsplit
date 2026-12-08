@@ -100,7 +100,10 @@ Group trips usually fall apart across fragmented chat threads, static spreadshee
 TripSplit/
 ├── supabase/migrations/
 │   ├── 001_init.sql                 # 9 Postgres tables, COLLATE "C" index, RLS policies, 5 atomic RPCs
-│   └── 002_grants.sql               # Role privileges for authenticated sessions
+│   ├── 002_grants.sql               # Role privileges for authenticated sessions
+│   └── 003_security_hardening.sql   # Privilege-escalation trigger guard, active-trip locks & RPC-only expense writes
+├── tests/integration/
+│   └── db-security-concurrency.test.ts # Multi-user RLS, rollback & concurrency tests against live PostgreSQL
 ├── src/
 │   ├── lib/
 │   │   ├── finance/                 # Pure deterministic TypeScript engine (0 UI/LLM dependencies)
@@ -112,7 +115,8 @@ TripSplit/
 │   │   │   ├── haversine.ts         # Mode detour factors, average speeds & ETA estimation
 │   │   │   ├── analytics.ts         # Category, day-wise, stop-wise & per-member audit aggregations
 │   │   │   └── __tests__/
-│   │   │       └── finance.test.ts  # Vitest suite covering all Section 5 & Section 9 scenarios
+│   │   │       ├── finance.test.ts          # Vitest unit suite covering all Section 5 & Section 9 scenarios
+│   │   │       └── finance.property.test.ts # 2,500+ randomized trials & independent DP oracle verification
 │   │   ├── ai/staticGuides.ts       # Offline-safe curated Indian stop guides
 │   │   └── supabase/                # Browser & Server SSR Supabase clients
 │   ├── hooks/useTripData.ts         # Realtime subscriptions, Presence, optimistic conflict handling
@@ -233,7 +237,7 @@ OPENROUTESERVICE_API_KEY=
 
 ### 3. Provision Supabase Database
 1. Open your Supabase project's **SQL Editor** and run `supabase/migrations/001_init.sql`.
-2. Ensure privileges are granted (`supabase/migrations/002_grants.sql` if needed on new projects).
+2. Run `supabase/migrations/002_grants.sql` and `supabase/migrations/003_security_hardening.sql`.
 3. Go to **Authentication → Sign In / Providers** and toggle **Allow anonymous sign-ins** **ON**.
 
 ### 4. Start Development Server
@@ -247,8 +251,11 @@ Open `http://localhost:3000` and click **"Try Pre-Filled Rajasthan Demo (No Sign
 ## Running Tests & Verification
 
 ```bash
-# Run deterministic finance, eligibility, rounding, fractional-index & Exact DP tests
+# Run deterministic unit tests + 2,500-trial property-based finance verification
 npm test
+
+# Run multi-user RLS security, rollback & concurrency tests against live PostgreSQL (.env.local)
+npm run test:integration
 
 # Typecheck & lint
 npx tsc --noEmit

@@ -1,0 +1,460 @@
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { generateJitteredKeyBetween } from '../../src/lib/finance/fractional';
+
+function loadEnv() {
+  const envPath = path.resolve(process.cwd(), '.env.local');
+  const raw = readFileSync(envPath, 'utf8');
+  const out: Record<string, string> = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) {
+      out[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
+    }
+  }
+  return out;
+}
+
+const env = loadEnv();
+const SUPABASE_URL = env.NEXT_PUBLIC_SUPABASE_URL;
+const SUPABASE_KEY =
+  env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+async function createAuthedAnonClient(): Promise<{ client: SupabaseClient; userId: string }> {
+  const client = createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data, error } = await client.auth.signInAnonymously();
+  if (error || !data.user) {
+    throw new Error(`Anonymous sign-in failed: ${error?.message}`);
+  }
+  return { client, userId: data.user.id };
+}
+
+describe('P0: PostgreSQL RLS Security, Atomic RPCs, Rollback & Concurrency', () => {
+  let adminClient: SupabaseClient;
+  let memberClient: SupabaseClient;
+  let outsiderClient: SupabaseClient;
+  let adminUid = '';
+  let memberUid = '';
+  let outsiderUid = '';
+  const createdTripIds: string[] = [];
+
+  beforeAll(async () => {
+    const a = await createAuthedAnonClient();
+    const b = await createAuthedAnonClient();
+    const c = await createAuthedAnonClient();
+    adminClient = a.client;
+    adminUid = a.userId;
+    memberClient = b.client;
+    memberUid = b.userId;
+    outsiderClient = c.client;
+    outsiderUid = c.userId;
+  }, 20000);
+
+  afterAll(async () => {
+    for (const id of createdTripIds) {
+      await adminClient.from('trips').delete().eq('id', id);
+    }
+  }, 20000);
+
+  it('Proves multi-user RLS isolation and blocks frontend privilege escalation', async () => {
+    // 1. Admin creates trip
+    const { data: tripId, error: createErr } = await adminClient.rpc('create_trip_with_setup', {
+      p_name: 'Security Audit Trip',
+      p_origin: 'Delhi',
+      p_destination: 'Udaipur',
+      p_start_date: '2026-12-01',
+      p_end_date: '2026-12-06',
+      p_base_currency: 'INR',
+      p_creator_name: 'Aman',
+      p_creator_upi: 'aman@okicici',
+      p_budget_minor: 2000000,
+      p_origin_lat: 28.6139,
+      p_origin_lng: 77.209,
+      p_dest_lat: 24.5854,
+      p_dest_lng: 73.7125,
+      p_initial_mode: 'train',
+    });
+    expect(createErr).toBeNull();
+    expect(tripId).toBeTruthy();
+    createdTripIds.push(tripId as string);
+
+    const { data: tripRow } = await adminClient
+      .from('trips')
+      .select('*')
+      .eq('id', tripId)
+      .single();
+    expect(tripRow).toBeTruthy();
+
+    // 2. Outsider cannot read trip, stops, members, or expenses
+    const outTrip = await outsiderClient.from('trips').select('*').eq('id', tripId);
+    expect(outTrip.data).toEqual([]);
+    const outStops = await outsiderClient.from('route_stops').select('*').eq('trip_id', tripId);
+    expect(outStops.data).toEqual([]);
+
+    // 3. Outsider cannot bypass join_code by directly inserting themselves as Admin into trip_members
+    const rogueInsert = await outsiderClient.from('trip_members').insert({
+      trip_id: tripId,
+      user_id: outsiderUid,
+      display_name: 'RogueAdmin',
+      role: 'admin',
+      joined_at: '2026-12-01',
+      status: 'active',
+    });
+    expect(rogueInsert.error).not.toBeNull();
+
+    // 4. Demo sandbox isolation: Outsider cannot access Admin's cloned demo trip
+    const { data: demoId, error: demoErr } = await adminClient.rpc('clone_rajasthan_demo');
+    expect(demoErr).toBeNull();
+    createdTripIds.push(demoId as string);
+    const outDemo = await outsiderClient.from('trips').select('*').eq('id', demoId);
+    expect(outDemo.data).toEqual([]);
+
+    // 5. Member joins legitimately via join_trip_by_code on Day 4
+    const { data: joinData, error: joinErr } = await memberClient.rpc('join_trip_by_code', {
+      p_join_code: tripRow.join_code,
+      p_display_name: 'Neha',
+      p_upi_id: 'neha@okaxis',
+      p_joined_at: '2026-12-04',
+    });
+    expect(joinErr).toBeNull();
+    const nehaMemberId = joinData.member_id as string;
+
+    // 6. Frontend role manipulation attempt: Member tries promoting self to 'admin' or backdating joined_at
+    const escalateRole = await memberClient
+      .from('trip_members')
+      .update({ role: 'admin' })
+      .eq('id', nehaMemberId);
+    expect(escalateRole.error).not.toBeNull();
+    expect(escalateRole.error?.message).toContain('FORBIDDEN');
+
+    const backdateJoin = await memberClient
+      .from('trip_members')
+      .update({ joined_at: '2026-12-01' })
+      .eq('id', nehaMemberId);
+    expect(backdateJoin.error).not.toBeNull();
+
+    // Member CAN update their own display_name / upi_id
+    const safeUpiUpdate = await memberClient
+      .from('trip_members')
+      .update({ upi_id: 'neha.new@okaxis' })
+      .eq('id', nehaMemberId);
+    expect(safeUpiUpdate.error).toBeNull();
+
+    // 7. Member cannot close the trip or mark Admin as left (Admin-only controls)
+    const memberClose = await memberClient
+      .from('trips')
+      .update({ status: 'closed' })
+      .eq('id', tripId)
+      .select('id');
+    expect(memberClose.data ?? []).toHaveLength(0);
+
+    const { data: adminMember } = await adminClient
+      .from('trip_members')
+      .select('id')
+      .eq('trip_id', tripId)
+      .eq('user_id', adminUid)
+      .single();
+
+    const memberKickAdmin = await memberClient
+      .from('trip_members')
+      .update({ left_at: '2026-12-02', status: 'left' })
+      .eq('id', adminMember!.id)
+      .select('id');
+    expect(memberKickAdmin.data ?? []).toHaveLength(0);
+
+    // 8. Non-admin member cannot force a late-joiner override on Day 2 expense
+    const nonAdminOverride = await memberClient.rpc('save_expense_with_splits', {
+      p_trip_id: tripId,
+      p_expense_id: null,
+      p_expected_version: null,
+      p_stop_id: null,
+      p_title: 'Sneaky Day 2 Override',
+      p_category: 'food',
+      p_expense_date: '2026-12-02',
+      p_paid_by_member_id: nehaMemberId,
+      p_split_type: 'equal',
+      p_is_fixed_cost: false,
+      p_amount_minor: 10000,
+      p_original_currency: 'INR',
+      p_original_amount_minor: 10000,
+      p_fx_rate: 1,
+      p_splits: [
+        { member_id: adminMember!.id, share_minor: 5000, override_reason: null },
+        { member_id: nehaMemberId, share_minor: 5000, override_reason: 'late_joiner_override' },
+      ],
+      p_actor_member_id: nehaMemberId,
+    });
+    expect(nonAdminOverride.error).not.toBeNull();
+    expect(nonAdminOverride.error?.message).toContain('FORBIDDEN');
+
+    // Direct tampering on expenses/expense_splits tables is blocked by RLS
+    const directExpInsert = await memberClient.from('expenses').insert({
+      trip_id: tripId,
+      title: 'Bypass RPC',
+      category: 'food',
+      expense_date: '2026-12-04',
+      paid_by_member_id: nehaMemberId,
+      amount_minor: 10000,
+      original_amount_minor: 10000,
+    });
+    expect(directExpInsert.error).not.toBeNull();
+
+    // 9. Admin closes trip; further route/expense mutations by Member are rejected
+    const adminClose = await adminClient
+      .from('trips')
+      .update({ status: 'closed', version: tripRow.version + 1 })
+      .eq('id', tripId)
+      .eq('version', tripRow.version);
+    expect(adminClose.error).toBeNull();
+
+    const closedExpense = await memberClient.rpc('save_expense_with_splits', {
+      p_trip_id: tripId,
+      p_expense_id: null,
+      p_expected_version: null,
+      p_stop_id: null,
+      p_title: 'After Close',
+      p_category: 'food',
+      p_expense_date: '2026-12-05',
+      p_paid_by_member_id: nehaMemberId,
+      p_split_type: 'equal',
+      p_is_fixed_cost: false,
+      p_amount_minor: 10000,
+      p_original_currency: 'INR',
+      p_original_amount_minor: 10000,
+      p_fx_rate: 1,
+      p_splits: [{ member_id: nehaMemberId, share_minor: 10000, override_reason: null }],
+      p_actor_member_id: nehaMemberId,
+    });
+    expect(closedExpense.error?.message).toContain('Trip is closed');
+
+    const closedStop = await memberClient.rpc('insert_route_stop_atomic', {
+      p_trip_id: tripId,
+      p_name: 'Pushkar',
+      p_lat: 26.48,
+      p_lng: 74.55,
+      p_sort_key: 'a0V',
+      p_prev_stop_id: null,
+      p_next_stop_id: null,
+    });
+    expect(closedStop.error?.message).toContain('Trip is closed');
+    void memberUid;
+  }, 30000);
+
+  it('Tests atomic expense rollback, mid-route stop insertion, settlements & concurrent optimistic locking', async () => {
+    const { data: tripId, error: createErr } = await adminClient.rpc('create_trip_with_setup', {
+      p_name: 'Concurrency & Atomicity Trip',
+      p_origin: 'Jaipur',
+      p_destination: 'Pushkar',
+      p_start_date: '2026-12-01',
+      p_end_date: '2026-12-05',
+      p_base_currency: 'INR',
+      p_creator_name: 'Aman',
+      p_creator_upi: 'aman@okicici',
+    });
+    expect(createErr).toBeNull();
+    createdTripIds.push(tripId as string);
+
+    const { data: tripRow } = await adminClient.from('trips').select('*').eq('id', tripId).single();
+    const { data: joinData } = await memberClient.rpc('join_trip_by_code', {
+      p_join_code: tripRow.join_code,
+      p_display_name: 'Riya',
+      p_upi_id: 'riya@okaxis',
+      p_joined_at: '2026-12-01',
+    });
+
+    const { data: members } = await adminClient
+      .from('trip_members')
+      .select('*')
+      .eq('trip_id', tripId);
+    const aman = members!.find((m) => m.display_name === 'Aman')!;
+    const riya = members!.find((m) => m.id === joinData.member_id)!;
+
+    // 1. Atomic rollback: mismatched split sum must leave 0 expense rows
+    const badSplit = await adminClient.rpc('save_expense_with_splits', {
+      p_trip_id: tripId,
+      p_expense_id: null,
+      p_expected_version: null,
+      p_stop_id: null,
+      p_title: 'Invalid Sum',
+      p_category: 'food',
+      p_expense_date: '2026-12-02',
+      p_paid_by_member_id: aman.id,
+      p_split_type: 'exact',
+      p_is_fixed_cost: false,
+      p_amount_minor: 10000,
+      p_original_currency: 'INR',
+      p_original_amount_minor: 10000,
+      p_fx_rate: 1,
+      p_splits: [
+        { member_id: aman.id, share_minor: 5000, override_reason: null },
+        { member_id: riya.id, share_minor: 4999, override_reason: null },
+      ],
+    });
+    expect(badSplit.error?.message).toContain('does not equal expense total');
+    const { data: afterRollback } = await adminClient
+      .from('expenses')
+      .select('id')
+      .eq('trip_id', tripId);
+    expect(afterRollback).toEqual([]);
+
+    // 2. Atomic mid-route stop insertion & concurrent stop inserts into same gap
+    const { data: initStops } = await adminClient
+      .from('route_stops')
+      .select('*')
+      .eq('trip_id', tripId)
+      .order('sort_key');
+    expect(initStops).toHaveLength(2);
+
+    const ajmerKey = generateJitteredKeyBetween(initStops![0].sort_key, initStops![1].sort_key);
+    const { data: ajmerId, error: insStopErr } = await adminClient.rpc('insert_route_stop_atomic', {
+      p_trip_id: tripId,
+      p_name: 'Ajmer',
+      p_lat: 26.4499,
+      p_lng: 74.6399,
+      p_sort_key: ajmerKey,
+      p_prev_stop_id: initStops![0].id,
+      p_next_stop_id: initStops![1].id,
+      p_mode_from_prev: 'car',
+      p_mode_to_next: 'bike',
+    });
+    expect(insStopErr).toBeNull();
+    expect(ajmerId).toBeTruthy();
+
+    const { data: legs } = await adminClient.from('route_legs').select('*').eq('trip_id', tripId);
+    expect(legs).toHaveLength(2);
+    expect(legs!.some((l) => l.from_stop_id === initStops![0].id && l.to_stop_id === ajmerId)).toBe(true);
+    expect(legs!.some((l) => l.from_stop_id === ajmerId && l.to_stop_id === initStops![1].id)).toBe(true);
+
+    // 3. Concurrent expense creation by Admin & Member simultaneously (zero data loss)
+    const [expRes1, expRes2] = await Promise.all([
+      adminClient.rpc('save_expense_with_splits', {
+        p_trip_id: tripId,
+        p_expense_id: null,
+        p_expected_version: null,
+        p_stop_id: ajmerId,
+        p_title: 'Concurrent Lunch',
+        p_category: 'food',
+        p_expense_date: '2026-12-02',
+        p_paid_by_member_id: aman.id,
+        p_split_type: 'equal',
+        p_is_fixed_cost: false,
+        p_amount_minor: 100000,
+        p_original_currency: 'INR',
+        p_original_amount_minor: 100000,
+        p_fx_rate: 1,
+        p_splits: [
+          { member_id: aman.id, share_minor: 50000, override_reason: null },
+          { member_id: riya.id, share_minor: 50000, override_reason: null },
+        ],
+      }),
+      memberClient.rpc('save_expense_with_splits', {
+        p_trip_id: tripId,
+        p_expense_id: null,
+        p_expected_version: null,
+        p_stop_id: ajmerId,
+        p_title: 'Concurrent Cab',
+        p_category: 'transport',
+        p_expense_date: '2026-12-02',
+        p_paid_by_member_id: riya.id,
+        p_split_type: 'equal',
+        p_is_fixed_cost: false,
+        p_amount_minor: 40000,
+        p_original_currency: 'INR',
+        p_original_amount_minor: 40000,
+        p_fx_rate: 1,
+        p_splits: [
+          { member_id: aman.id, share_minor: 20000, override_reason: null },
+          { member_id: riya.id, share_minor: 20000, override_reason: null },
+        ],
+      }),
+    ]);
+    expect(expRes1.error).toBeNull();
+    expect(expRes2.error).toBeNull();
+
+    // 4. Concurrent optimistic-locking race on the same expense (exactly 1 wins, 1 hits CONFLICT)
+    const expId1 = expRes1.data as string;
+    const [raceA, raceB] = await Promise.all([
+      adminClient.rpc('save_expense_with_splits', {
+        p_trip_id: tripId,
+        p_expense_id: expId1,
+        p_expected_version: 1,
+        p_stop_id: ajmerId,
+        p_title: 'Lunch Edit A',
+        p_category: 'food',
+        p_expense_date: '2026-12-02',
+        p_paid_by_member_id: aman.id,
+        p_split_type: 'equal',
+        p_is_fixed_cost: false,
+        p_amount_minor: 100000,
+        p_original_currency: 'INR',
+        p_original_amount_minor: 100000,
+        p_fx_rate: 1,
+        p_splits: [
+          { member_id: aman.id, share_minor: 50000, override_reason: null },
+          { member_id: riya.id, share_minor: 50000, override_reason: null },
+        ],
+      }),
+      memberClient.rpc('save_expense_with_splits', {
+        p_trip_id: tripId,
+        p_expense_id: expId1,
+        p_expected_version: 1,
+        p_stop_id: ajmerId,
+        p_title: 'Lunch Edit B',
+        p_category: 'food',
+        p_expense_date: '2026-12-02',
+        p_paid_by_member_id: aman.id,
+        p_split_type: 'equal',
+        p_is_fixed_cost: false,
+        p_amount_minor: 100000,
+        p_original_currency: 'INR',
+        p_original_amount_minor: 100000,
+        p_fx_rate: 1,
+        p_splits: [
+          { member_id: aman.id, share_minor: 50000, override_reason: null },
+          { member_id: riya.id, share_minor: 50000, override_reason: null },
+        ],
+      }),
+    ]);
+
+    const successes = [raceA, raceB].filter((r) => !r.error);
+    const conflicts = [raceA, raceB].filter((r) => r.error?.message.includes('CONFLICT'));
+    expect(successes).toHaveLength(1);
+    expect(conflicts).toHaveLength(1);
+
+    // 5. Concurrent optimistic-locking race on route_stops
+    const [stopRaceA, stopRaceB] = await Promise.all([
+      adminClient
+        .from('route_stops')
+        .update({ notes: 'Note A', version: 2 })
+        .eq('id', ajmerId)
+        .eq('version', 1)
+        .select('id'),
+      memberClient
+        .from('route_stops')
+        .update({ notes: 'Note B', version: 2 })
+        .eq('id', ajmerId)
+        .eq('version', 1)
+        .select('id'),
+    ]);
+    const stopWinners = [stopRaceA.data?.length ?? 0, stopRaceB.data?.length ?? 0];
+    expect(stopWinners.sort()).toEqual([0, 1]);
+
+    // 6. Settlement persistence
+    const { error: settleErr } = await memberClient.from('settlements').insert({
+      trip_id: tripId,
+      from_member_id: riya.id,
+      to_member_id: aman.id,
+      amount_minor: 30000,
+      status: 'paid',
+      payment_method: 'upi',
+      reference_note: 'UTR123456',
+    });
+    expect(settleErr).toBeNull();
+  }, 30000);
+});
