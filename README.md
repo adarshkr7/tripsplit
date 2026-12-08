@@ -1,7 +1,7 @@
 # TripSplit — Collaborative Multi-Stop Trip Planner & Smart Expense Settlement
 
 > **Built for GDG IIT Patna × Hack2Skill — TripSplit (Solo Competition Build)**  
-> **Live App:** *(Add Vercel URL after deployment)*  
+> **Live App:** [https://tripsplit-sepia.vercel.app](https://tripsplit-sepia.vercel.app)  
 > **Repository:** `https://github.com/adarshkr7/tripsplit`
 
 Group trips usually fall apart across fragmented chat threads, static spreadsheets, and messy post-trip IOUs. **TripSplit** unifies collaborative multi-stop route planning, real-time member collaboration, temporal expense tracking (with automatic late-joiner & early-leaver protection), and provably minimal debt settlement in one mobile-first web application.
