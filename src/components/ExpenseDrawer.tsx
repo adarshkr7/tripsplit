@@ -9,12 +9,22 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ExpenseConflictModal,
+  type ExpenseConflictState,
+} from '@/components/ExpenseConflictModal';
 import type { ExternalExpensePrefill } from '@/components/ExpensesTab';
 import { ReceiptScanPanel } from '@/components/ReceiptScanPanel';
 import { useDialogA11y } from '@/hooks/useDialogA11y';
 import type { SaveExpensePayload } from '@/hooks/useTripData';
 import { getLocalIsoDate } from '@/lib/date';
 import { evaluateMemberEligibility } from '@/lib/finance/eligibility';
+import {
+  EXPENSE_CATEGORIES,
+  findRecentDuplicateExpense,
+  getDefaultExpenseDate,
+  inferStopForDate,
+} from '@/lib/finance/expenseForm';
 import { guessCategory } from '@/lib/finance/categoryGuess';
 import {
   computeEqualSplits,
@@ -35,7 +45,6 @@ import {
   type ConflictDecision,
   type ExpenseDraft,
   type ExpenseField,
-  type FieldConflict,
 } from '@/lib/finance/conflictMerge';
 import type {
   ExpenseCategory,
@@ -69,27 +78,6 @@ interface ExpenseLatestSnapshot {
   splits: Array<{ member_id: string; share_minor: number }>;
 }
 
-function inferStopForDate(dateIso: string, stops: RouteStop[], trip: Trip): string {
-  if (stops.length === 0) return '';
-  const dated = stops.find(
-    (s) =>
-      (s.arrival_at && s.arrival_at.slice(0, 10) <= dateIso) &&
-      (!s.departure_at || s.departure_at.slice(0, 10) >= dateIso)
-  );
-  if (dated) return dated.id;
-  if (dateIso <= trip.start_date) return stops[0].id;
-  if (dateIso >= trip.end_date) return stops[stops.length - 1].id;
-  const startMs = Date.parse(`${trip.start_date}T00:00:00Z`);
-  const endMs = Date.parse(`${trip.end_date}T00:00:00Z`);
-  const curMs = Date.parse(`${dateIso}T00:00:00Z`);
-  if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs && Number.isFinite(curMs)) {
-    const ratio = Math.max(0, Math.min(1, (curMs - startMs) / (endMs - startMs)));
-    const idx = Math.min(stops.length - 1, Math.round(ratio * (stops.length - 1)));
-    return stops[idx].id;
-  }
-  return '';
-}
-
 interface ExpenseDrawerProps {
   open: boolean;
   onClose: () => void;
@@ -112,15 +100,6 @@ interface ExpenseDrawerProps {
   }>;
 }
 
-const CATEGORIES: { value: ExpenseCategory; label: string }[] = [
-  { value: 'food', label: 'Food' },
-  { value: 'stay', label: 'Stay' },
-  { value: 'transport', label: 'Transport' },
-  { value: 'activities', label: 'Activities' },
-  { value: 'shopping', label: 'Shopping' },
-  { value: 'other', label: 'Other' },
-];
-
 export function ExpenseDrawer({
   open,
   onClose,
@@ -135,11 +114,9 @@ export function ExpenseDrawer({
   initialPrefill = null,
   onSave,
 }: ExpenseDrawerProps) {
-  const initialDate = (() => {
-    if (editingExpense) return editingExpense.expense_date;
-    const today = getLocalIsoDate();
-    return today >= trip.start_date && today <= trip.end_date ? today : trip.start_date;
-  })();
+  const initialDate = editingExpense
+    ? editingExpense.expense_date
+    : getDefaultExpenseDate(trip.start_date, trip.end_date, getLocalIsoDate());
 
   const initialExpenseSplits = editingExpense
     ? existingSplits.filter((s) => s.expense_id === editingExpense.id)
@@ -257,13 +234,8 @@ export function ExpenseDrawer({
 
   // Feature 2: Three-way field-level conflict resolution.
   const [conflictOpen, setConflictOpen] = useState(false);
-  const [conflict, setConflict] = useState<{
-    base: ExpenseDraft;
-    local: ExpenseDraft;
-    remote: ExpenseDraft & { version: number };
-    conflicts: FieldConflict[];
-    decisions: Partial<Record<ExpenseField, ConflictDecision>>;
-  } | null>(null);
+  const [conflict, setConflict] = useState<ExpenseConflictState | null>(null);
+  const [mountTime] = useState(() => Date.now());
 
   const joinedAtByMember = useMemo(() => {
     const map = new Map<string, string>();
@@ -336,24 +308,25 @@ export function ExpenseDrawer({
       ? '1'
       : (rateMicros / MICRO_SCALE).toFixed(4);
 
-  let originalMinor = 0;
-  let baseMinor = 0;
-  let amountValid = false;
-  try {
-    if (amountInput.trim()) {
-      originalMinor = parseCurrencyToMinor(amountInput, currency);
-      baseMinor = convertToBaseMinor(originalMinor, rateMicros);
-      amountValid = baseMinor > 0;
+  const { originalMinor, baseMinor, amountValid } = (() => {
+    try {
+      if (amountInput.trim()) {
+        const orig = parseCurrencyToMinor(amountInput, currency);
+        const base = convertToBaseMinor(orig, rateMicros);
+        return { originalMinor: orig, baseMinor: base, amountValid: base > 0 };
+      }
+    } catch {
+      // Invalid decimal input stays false
     }
-  } catch {
-    amountValid = false;
-  }
+    return { originalMinor: 0, baseMinor: 0, amountValid: false };
+  })();
 
-  const duplicateMatch = useMemoDuplicateCheck(
-    editingExpense,
+  const duplicateMatch = findRecentDuplicateExpense(
     existingExpenses,
     amountValid ? baseMinor : 0,
-    category
+    category,
+    mountTime,
+    Boolean(editingExpense)
   );
 
   if (!open) return null;
@@ -972,7 +945,7 @@ export function ExpenseDrawer({
                 }}
                 className="w-full rounded-2xl border border-white/10 bg-[#2C2C30] px-3 py-2.5 font-mono-tech text-xs text-white outline-none"
               >
-                {CATEGORIES.map((c) => (
+                {EXPENSE_CATEGORIES.map((c) => (
                   <option key={c.value} value={c.value}>
                     {c.label}
                   </option>
@@ -1380,179 +1353,23 @@ export function ExpenseDrawer({
           </div>
         </form>
       </div>
-      {conflictOpen && conflict && (() => {
-        const unresolvedCount = conflict.conflicts.filter(
-          (c) => !conflict.decisions[c.field]
-        ).length;
-        const formatFieldVal = (field: ExpenseField, val: unknown) => {
-          if (field === 'amount_minor' && typeof val === 'number') {
-            return formatMinorToCurrency(val, trip.base_currency);
+      {conflictOpen && conflict && (
+        <ExpenseConflictModal
+          conflict={conflict}
+          baseCurrency={trip.base_currency}
+          saving={saving}
+          onDismiss={() => {
+            setConflict(null);
+            setConflictOpen(false);
+          }}
+          onDecide={(field, decision) =>
+            setConflict((prev) =>
+              prev ? { ...prev, decisions: { ...prev.decisions, [field]: decision } } : prev
+            )
           }
-          if (field === 'splits' && Array.isArray(val)) {
-            return `${val.length} splits`;
-          }
-          return String(val ?? '—');
-        };
-
-        return (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#141416]/90 p-4 sm:p-6"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Resolve expense conflict"
-          >
-            <div className="max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-[28px] border border-white/10 bg-[#222225] p-6 text-white">
-              <div className="mb-4 flex items-center justify-between">
-                <h3 className="font-display text-lg font-bold uppercase">Resolve 3-Way Conflict</h3>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConflict(null);
-                    setConflictOpen(false);
-                  }}
-                  className="rounded-full bg-[#2C2C30] px-3 py-1.5 text-xs font-bold text-white hover:bg-white/30"
-                >
-                  Dismiss
-                </button>
-              </div>
-              <p className="mb-4 font-mono-tech text-xs text-[#9B9BA3]">
-                Another member edited this expense concurrently (server v{conflict.remote.version}).
-                Disjoint fields were auto-merged; choose Keep Mine, Take Theirs, or Edit Merged for
-                each collision below.
-              </p>
-              <div className="mb-6 space-y-3">
-                {conflict.conflicts.map((c) => {
-                  const dec = conflict.decisions[c.field];
-                  return (
-                    <div
-                      key={c.field}
-                      className="rounded-2xl border border-white/10 bg-[#161618] p-3.5 text-xs font-mono-tech"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-bold uppercase text-[#BCEBF3]">{c.field}</span>
-                        <div className="flex flex-wrap gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConflict((prev) => ({
-                                ...prev!,
-                                decisions: { ...prev!.decisions, [c.field]: { kind: 'keep_mine' } },
-                              }))
-                            }
-                            className={`rounded-full border px-2.5 py-1 text-[10px] font-bold transition ${
-                              dec?.kind === 'keep_mine'
-                                ? 'border-[#BCEBF3] bg-[#BCEBF3] text-[#141416]'
-                                : 'border-[#BCEBF3]/40 text-[#BCEBF3] hover:bg-[#BCEBF3]/20'
-                            }`}
-                          >
-                            Keep Mine
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setConflict((prev) => ({
-                                ...prev!,
-                                decisions: { ...prev!.decisions, [c.field]: { kind: 'take_theirs' } },
-                              }))
-                            }
-                            className={`rounded-full border px-2.5 py-1 text-[10px] font-bold transition ${
-                              dec?.kind === 'take_theirs'
-                                ? 'border-[#FA6754] bg-[#FA6754] text-[#141416]'
-                                : 'border-[#FA6754]/40 text-[#FA6754] hover:bg-[#FA6754]/20'
-                            }`}
-                          >
-                            Take Theirs
-                          </button>
-                          {c.field !== 'splits' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setConflict((prev) => ({
-                                  ...prev!,
-                                  decisions: {
-                                    ...prev!.decisions,
-                                    [c.field]: { kind: 'edit_merged', mergedValue: c.local },
-                                  },
-                                }))
-                              }
-                              className={`rounded-full border px-2.5 py-1 text-[10px] font-bold transition ${
-                                dec?.kind === 'edit_merged'
-                                  ? 'border-[#7B7FF6] bg-[#7B7FF6] text-[#141416]'
-                                  : 'border-[#7B7FF6]/40 text-[#7B7FF6] hover:bg-[#7B7FF6]/20'
-                              }`}
-                            >
-                              Edit Merged
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
-                        <div className="rounded-xl bg-[#222225] p-2">
-                          <span className="block text-[10px] text-[#9B9BA3]">Base</span>
-                          <span className="break-words text-[#9B9BA3]">
-                            {formatFieldVal(c.field, c.base)}
-                          </span>
-                        </div>
-                        <div className="rounded-xl bg-[#222225] p-2">
-                          <span className="block text-[10px] text-[#BCEBF3]">Yours (Local)</span>
-                          <span className="break-words text-white">
-                            {formatFieldVal(c.field, c.local)}
-                          </span>
-                        </div>
-                        <div className="rounded-xl bg-[#222225] p-2">
-                          <span className="block text-[10px] text-[#FA6754]">Theirs (Remote)</span>
-                          <span className="break-words text-white">
-                            {formatFieldVal(c.field, c.remote)}
-                          </span>
-                        </div>
-                      </div>
-
-                      {dec?.kind === 'edit_merged' && (
-                        <div className="mt-2.5">
-                          <label className="mb-1 block text-[10px] text-[#7B7FF6]">
-                            Custom Merged Value ({c.field})
-                          </label>
-                          <input
-                            type={c.field === 'amount_minor' ? 'number' : c.field === 'expense_date' ? 'date' : 'text'}
-                            value={String(dec.mergedValue ?? '')}
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              const nextVal = c.field === 'amount_minor' ? Number(raw) : raw;
-                              setConflict((prev) => ({
-                                ...prev!,
-                                decisions: {
-                                  ...prev!.decisions,
-                                  [c.field]: { kind: 'edit_merged', mergedValue: nextVal },
-                                },
-                              }));
-                            }}
-                            className="w-full rounded-xl border border-[#7B7FF6] bg-[#222225] px-3 py-1.5 text-xs text-white outline-none"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  disabled={unresolvedCount > 0 || saving}
-                  onClick={retryConflict}
-                  className="flex-1 rounded-full bg-[#FA6754] py-3 font-display text-xs font-bold uppercase text-[#141416] transition hover:opacity-90 disabled:opacity-50"
-                >
-                  {saving
-                    ? 'Retrying...'
-                    : unresolvedCount === 0
-                    ? 'Retry with Merged Version'
-                    : `Resolve ${unresolvedCount} remaining field${unresolvedCount === 1 ? '' : 's'}`}
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+          onRetry={() => void retryConflict()}
+        />
+      )}
     </div>
   );
 }
@@ -1563,25 +1380,4 @@ function arraysEqual<T>(a: T[], b: T[]): boolean {
     if (a[i] !== b[i]) return false;
   }
   return true;
-}
-
-function useMemoDuplicateCheck(
-  editingExpense: Expense | null | undefined,
-  existingExpenses: Expense[],
-  amountMinor: number,
-  category: ExpenseCategory
-): Expense | null {
-  const [mountTime] = useState(() => Date.now());
-  return useMemo(() => {
-    if (editingExpense || amountMinor <= 0) return null;
-    const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
-    return (
-      existingExpenses.find((e) => {
-        if (e.amount_minor !== amountMinor || e.category !== category) return false;
-        if (!e.created_at) return false;
-        const createdMs = Date.parse(e.created_at);
-        return Number.isFinite(createdMs) && Math.abs(mountTime - createdMs) <= TWO_HOURS_MS;
-      }) ?? null
-    );
-  }, [editingExpense, existingExpenses, amountMinor, category, mountTime]);
 }

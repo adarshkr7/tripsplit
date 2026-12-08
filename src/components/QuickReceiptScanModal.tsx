@@ -20,6 +20,12 @@ import { getLocalIsoDate } from '@/lib/date';
 import { guessCategory } from '@/lib/finance/categoryGuess';
 import { evaluateMemberEligibility } from '@/lib/finance/eligibility';
 import {
+  EXPENSE_CATEGORIES,
+  findRecentDuplicateExpense,
+  getDefaultExpenseDate,
+  inferStopForDate,
+} from '@/lib/finance/expenseForm';
+import {
   computeReceiptItemizedSplits,
   parseScannedReceiptToMinor,
   type ParsedScannedLineItem,
@@ -57,39 +63,11 @@ interface QuickReceiptScanModalProps {
   onFallbackToManual: (prefill: ExternalExpensePrefill) => void;
 }
 
-const CATEGORIES: { value: ExpenseCategory; label: string }[] = [
-  { value: 'food', label: 'Food' },
-  { value: 'stay', label: 'Stay' },
-  { value: 'transport', label: 'Transport' },
-  { value: 'activities', label: 'Activities' },
-  { value: 'shopping', label: 'Shopping' },
-  { value: 'other', label: 'Other' },
-];
-
 type SplitMode = 'equal' | 'itemized';
 type PresetMode = 'all_active' | 'two_people' | 'custom';
 
 interface ItemRowState extends ParsedScannedLineItem {
   assigneeIds: string[];
-}
-
-function inferStopForDate(dateStr: string, stops: RouteStop[], trip: Trip): string {
-  if (stops.length === 0) return '';
-  for (const s of stops) {
-    if (s.arrival_at && s.departure_at) {
-      const a = s.arrival_at.slice(0, 10);
-      const d = s.departure_at.slice(0, 10);
-      if (dateStr >= a && dateStr <= d) return s.id;
-    }
-  }
-  const startMs = Date.parse(trip.start_date);
-  const targetMs = Date.parse(dateStr);
-  if (Number.isFinite(startMs) && Number.isFinite(targetMs)) {
-    const dayIdx = Math.max(0, Math.floor((targetMs - startMs) / 86_400_000));
-    const clampedIdx = Math.min(stops.length - 1, Math.floor(dayIdx / 2));
-    return stops[clampedIdx]?.id ?? stops[0].id;
-  }
-  return stops[0].id;
 }
 
 export function QuickReceiptScanModal({
@@ -113,10 +91,10 @@ export function QuickReceiptScanModal({
 
   useDialogA11y(open, dialogRef, onClose);
 
-  const defaultDate = useMemo(() => {
-    const today = getLocalIsoDate();
-    return today >= trip.start_date && today <= trip.end_date ? today : trip.start_date;
-  }, [trip.end_date, trip.start_date]);
+  const defaultDate = useMemo(
+    () => getDefaultExpenseDate(trip.start_date, trip.end_date, getLocalIsoDate()),
+    [trip.end_date, trip.start_date]
+  );
 
   const resolvedScannerId =
     members.find((m) => m.id === scannerMemberId)?.id ?? members[0]?.id ?? '';
@@ -271,18 +249,19 @@ export function QuickReceiptScanModal({
     }
   }, [initialFile, open, runReceiptScan]);
 
-  let amountMinor = 0;
-  let amountValid = false;
-  try {
-    if (amountInput.trim()) {
-      amountMinor = parseCurrencyToMinor(amountInput, trip.base_currency);
-      amountValid = amountMinor > 0;
+  const { amountMinor, amountValid } = (() => {
+    try {
+      if (amountInput.trim()) {
+        const parsedMinor = parseCurrencyToMinor(amountInput, trip.base_currency);
+        return { amountMinor: parsedMinor, amountValid: parsedMinor > 0 };
+      }
+    } catch {
+      // Invalid decimal input stays false
     }
-  } catch {
-    amountValid = false;
-  }
+    return { amountMinor: 0, amountValid: false };
+  })();
 
-  const duplicateMatch = useMemoDuplicateCheck(
+  const duplicateMatch = findRecentDuplicateExpense(
     existingExpenses,
     amountValid ? amountMinor : 0,
     category,
@@ -703,7 +682,7 @@ export function QuickReceiptScanModal({
                 Category (auto-guessed)
               </p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {CATEGORIES.map((c) => {
+                {EXPENSE_CATEGORIES.map((c) => {
                   const active = category === c.value;
                   return (
                     <button
@@ -1002,24 +981,4 @@ export function QuickReceiptScanModal({
       </div>
     </div>
   );
-}
-
-function useMemoDuplicateCheck(
-  existingExpenses: Expense[],
-  amountMinor: number,
-  category: ExpenseCategory,
-  mountTime: number
-): Expense | null {
-  return useMemo(() => {
-    if (amountMinor <= 0) return null;
-    const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
-    return (
-      existingExpenses.find((e) => {
-        if (e.amount_minor !== amountMinor || e.category !== category) return false;
-        if (!e.created_at) return false;
-        const createdMs = Date.parse(e.created_at);
-        return Number.isFinite(createdMs) && Math.abs(mountTime - createdMs) <= TWO_HOURS_MS;
-      }) ?? null
-    );
-  }, [existingExpenses, amountMinor, category, mountTime]);
 }

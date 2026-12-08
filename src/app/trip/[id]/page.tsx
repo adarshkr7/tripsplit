@@ -28,15 +28,10 @@ import { MembersModal } from '@/components/MembersModal';
 import { MembersTab } from '@/components/MembersTab';
 import { OverviewBento } from '@/components/OverviewBento';
 import { RouteTab } from '@/components/RouteTab';
+import { GoogleLinkButton } from '@/components/ui/GoogleLinkButton';
 import { MemberAvatar, PresentationFrameToggle } from '@/components/ui/Primitives';
 import { useTripData } from '@/hooks/useTripData';
 import { formatMinorToCurrency } from '@/lib/finance/splitter';
-import {
-  createClient,
-  getGoogleAuthStatus,
-  startGoogleAuth,
-  type GoogleAuthStatus,
-} from '@/lib/supabase/client';
 import type { Expense } from '@/types/trip';
 
 const AnalyticsTab = dynamic(
@@ -127,42 +122,16 @@ export default function TripWorkspacePage() {
   const quickScanInputRef = useRef<HTMLInputElement>(null);
   const [quickScanOpen, setQuickScanOpen] = useState(false);
   const [quickScanFile, setQuickScanFile] = useState<File | null>(null);
-  const [googleStatus, setGoogleStatus] = useState<GoogleAuthStatus>({
-    linked: false,
-    email: null,
-    isAnonymous: true,
-  });
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const authErr = params.get('auth_error');
-      if (authErr) {
-        queueMicrotask(() => setToast({ type: 'error', message: authErr }));
-        params.delete('auth_error');
-        const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
-        window.history.replaceState({}, '', cleanUrl);
-      }
-    }
-    let cancelled = false;
-    try {
-      const supabase = createClient();
-      const refreshGoogle = async () => {
-        const status = await getGoogleAuthStatus(supabase);
-        if (!cancelled) setGoogleStatus(status);
-      };
-      void refreshGoogle();
-      const {
-        data: { subscription },
-      } = supabase.auth.onAuthStateChange(() => {
-        void refreshGoogle();
-      });
-      return () => {
-        cancelled = true;
-        subscription.unsubscribe();
-      };
-    } catch {
-      return undefined;
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const authErr = params.get('auth_error');
+    if (authErr) {
+      queueMicrotask(() => setToast({ type: 'error', message: authErr }));
+      params.delete('auth_error');
+      const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+      window.history.replaceState({}, '', cleanUrl);
     }
   }, [setToast]);
 
@@ -574,30 +543,15 @@ export default function TripWorkspacePage() {
                       >
                         Manage Group & Invites
                       </button>
-                      {googleStatus.linked ? (
-                        <div className="mt-1.5 w-full rounded-full border border-[#C6D3C9]/40 bg-[#161618] px-3 py-1.5 text-center font-mono-tech text-[11px] font-semibold text-[#C6D3C9]">
-                          Google Linked{googleStatus.email ? ` · ${googleStatus.email}` : ''}
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const supabase = createClient();
-                            const { errorMessage } = await startGoogleAuth(
-                              supabase,
-                              'link',
-                              `/trip/${trip.id}`
-                            );
-                            if (errorMessage) {
-                              setToast({ type: 'info', message: errorMessage });
-                            }
-                            setPersonaMenuOpen(false);
-                          }}
-                          className="mt-1.5 w-full rounded-full border border-white/15 bg-[#161618] py-1.5 font-mono-tech text-[11px] font-semibold text-[#BCEBF3] hover:bg-[#2C2C30]"
-                        >
-                          Link Google Account
-                        </button>
-                      )}
+                      <div className="mt-1.5">
+                        <GoogleLinkButton
+                          tripId={trip.id}
+                          label="Link Google Account"
+                          className="w-full rounded-full border border-white/15 bg-[#161618] py-1.5 font-mono-tech text-[11px] font-semibold text-[#BCEBF3] hover:bg-[#2C2C30]"
+                          onStatusMessage={(message) => setToast({ type: 'info', message })}
+                          onAfterClick={() => setPersonaMenuOpen(false)}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>

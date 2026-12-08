@@ -13,7 +13,7 @@ import {
   Trash2,
   UserMinus,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { TravelersHero } from '@/components/illustrations/TravelersHero';
 import { QrInviteModal } from '@/components/QrInviteModal';
 import { ReconciliationPreviewModal } from '@/components/ReconciliationPreviewModal';
@@ -23,14 +23,9 @@ import {
   MemberAvatar,
   NestedStatTile,
 } from '@/components/ui/Primitives';
+import { GoogleLinkButton } from '@/components/ui/GoogleLinkButton';
 import { formatMinorToCurrency } from '@/lib/finance/splitter';
 import type { MemberBalance } from '@/lib/finance/types';
-import {
-  createClient,
-  getGoogleAuthStatus,
-  startGoogleAuth,
-  type GoogleAuthStatus,
-} from '@/lib/supabase/client';
 import type {
   Expense,
   ExpenseSplit,
@@ -100,27 +95,6 @@ export function MembersTab({
   const [editingEmailId, setEditingEmailId] = useState<string | null>(null);
   const [emailDraft, setEmailDraft] = useState('');
   const [qrOpen, setQrOpen] = useState(false);
-  const [linkStatus, setLinkStatus] = useState<string | null>(null);
-  const [googleStatus, setGoogleStatus] = useState<GoogleAuthStatus>({
-    linked: false,
-    email: null,
-    isAnonymous: true,
-  });
-
-  useEffect(() => {
-    let cancelled = false;
-    try {
-      const supabase = createClient();
-      void getGoogleAuthStatus(supabase).then((st) => {
-        if (!cancelled) setGoogleStatus(st);
-      });
-    } catch {
-      // Ignore if unconfigured
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const [reconTarget, setReconTarget] = useState<TripMember | null>(null);
   const [reconLeftOverride, setReconLeftOverride] = useState<string | null | undefined>(undefined);
@@ -564,35 +538,10 @@ export function MembersTab({
 
         {/* Optional Google Account Linking + Floating Coral + FAB */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            {googleStatus.linked ? (
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#C6D3C9]/40 bg-[#222225] px-4 py-2 font-mono-tech text-xs font-semibold text-[#C6D3C9]">
-                Google Sync Active{googleStatus.email ? ` · ${googleStatus.email}` : ''}
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={async () => {
-                  setLinkStatus(null);
-                  const supabase = createClient();
-                  const { errorMessage } = await startGoogleAuth(
-                    supabase,
-                    'link',
-                    `/trip/${trip.id}`
-                  );
-                  if (errorMessage) {
-                    setLinkStatus(errorMessage);
-                  }
-                }}
-                className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#222225] px-4 py-2 font-mono-tech text-xs font-semibold text-[#BCEBF3] transition hover:bg-[#2C2C30]"
-              >
-                Link Google Account to Sync Across Devices
-              </button>
-            )}
-            {linkStatus && (
-              <p className="mt-1.5 font-mono-tech text-[11px] text-[#9B9BA3]">{linkStatus}</p>
-            )}
-          </div>
+          <GoogleLinkButton
+            tripId={trip.id}
+            className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#222225] px-4 py-2 font-mono-tech text-xs font-semibold text-[#BCEBF3] transition hover:bg-[#2C2C30]"
+          />
 
           {isAdmin && isTripOpen && (
             <button

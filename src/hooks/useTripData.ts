@@ -123,6 +123,12 @@ export function useTripData(tripId: string) {
         return;
       }
 
+      const failLoad = (msg: string) => {
+        setError(msg);
+        showToast('error', msg);
+        setLoading(false);
+      };
+
       const partialError =
         membersRes.error ??
         stopsRes.error ??
@@ -133,10 +139,7 @@ export function useTripData(tripId: string) {
         adjRes.error ??
         commentsRes.error;
       if (partialError) {
-        const msg = `Failed to load complete trip records: ${partialError.message}`;
-        setError(msg);
-        showToast('error', msg);
-        setLoading(false);
+        failLoad(`Failed to load complete trip records: ${partialError.message}`);
         return;
       }
 
@@ -149,10 +152,7 @@ export function useTripData(tripId: string) {
           .select('*')
           .in('expense_id', expIds);
         if (splitsRes.error) {
-          const msg = `Failed to load expense splits: ${splitsRes.error.message}`;
-          setError(msg);
-          showToast('error', msg);
-          setLoading(false);
+          failLoad(`Failed to load expense splits: ${splitsRes.error.message}`);
           return;
         }
         splitRows = (splitsRes.data ?? []) as ExpenseSplit[];
@@ -171,10 +171,7 @@ export function useTripData(tripId: string) {
           .order('created_at', { ascending: false })
           .limit(60);
         if (legacyRes.error) {
-          const msg = `Failed to load trip activity feed: ${legacyRes.error.message}`;
-          setError(msg);
-          showToast('error', msg);
-          setLoading(false);
+          failLoad(`Failed to load trip activity feed: ${legacyRes.error.message}`);
           return;
         }
         activityRows = (legacyRes.data ?? []) as TripActivity[];
