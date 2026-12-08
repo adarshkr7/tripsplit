@@ -1,0 +1,814 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { generateJitteredKeyBetween } from '@/lib/finance/fractional';
+import { estimateLegMetrics } from '@/lib/finance/haversine';
+import { computeSettlementAnalysis } from '@/lib/finance/settlement';
+import type {
+  ExpenseCategory,
+  OverrideReason,
+  SplitType,
+  TravelMode,
+} from '@/lib/finance/types';
+import { createClient, ensureAnonymousSession } from '@/lib/supabase/client';
+import type {
+  Expense,
+  ExpenseSplit,
+  RouteLeg,
+  RouteStop,
+  SettlementRecord,
+  Trip,
+  TripActivity,
+  TripMember,
+} from '@/types/trip';
+
+export interface SaveExpensePayload {
+  expenseId?: string;
+  expectedVersion?: number;
+  stopId: string | null;
+  title: string;
+  category: ExpenseCategory;
+  expenseDate: string;
+  paidByMemberId: string;
+  splitType: SplitType;
+  isFixedCost: boolean;
+  amountMinor: number;
+  originalCurrency: string;
+  originalAmountMinor: number;
+  fxRate: number;
+  splits: {
+    member_id: string;
+    share_minor: number;
+    override_reason: OverrideReason | null;
+  }[];
+}
+
+export function sortStopsAscii(list: RouteStop[]): RouteStop[] {
+  return [...list].sort((a, b) => {
+    if (a.sort_key < b.sort_key) return -1;
+    if (a.sort_key > b.sort_key) return 1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+}
+
+export function useTripData(tripId: string) {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ type: 'info' | 'error' | 'success'; message: string } | null>(
+    null
+  );
+
+  const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const [trip, setTrip] = useState<Trip | null>(null);
+  const [members, setMembers] = useState<TripMember[]>([]);
+  const [stops, setStops] = useState<RouteStop[]>([]);
+  const [legs, setLegs] = useState<RouteLeg[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [splits, setSplits] = useState<ExpenseSplit[]>([]);
+  const [settlements, setSettlements] = useState<SettlementRecord[]>([]);
+  const [activities, setActivities] = useState<TripActivity[]>([]);
+  const [onlineMemberNames, setOnlineMemberNames] = useState<string[]>([]);
+  const [demoPersonaId, setDemoPersonaId] = useState<string | null>(null);
+
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback((type: 'info' | 'error' | 'success', message: string) => {
+    setToast({ type, message });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
+  }, []);
+
+  const fetchAll = useCallback(async () => {
+    try {
+      const supabase = createClient();
+      const uid = await ensureAnonymousSession(supabase);
+      setAuthUserId(uid);
+
+      const [
+        tripRes,
+        membersRes,
+        stopsRes,
+        legsRes,
+        expensesRes,
+        settlementsRes,
+        activitiesRes,
+      ] = await Promise.all([
+        supabase.from('trips').select('*').eq('id', tripId).single(),
+        supabase.from('trip_members').select('*').eq('trip_id', tripId).order('joined_at', { ascending: true }),
+        supabase.from('route_stops').select('*').eq('trip_id', tripId),
+        supabase.from('route_legs').select('*').eq('trip_id', tripId),
+        supabase.from('expenses').select('*').eq('trip_id', tripId).order('expense_date', { ascending: false }).order('created_at', { ascending: false }),
+        supabase.from('settlements').select('*').eq('trip_id', tripId).order('paid_at', { ascending: false }),
+        supabase.from('trip_activities').select('*').eq('trip_id', tripId).order('created_at', { ascending: false }).limit(40),
+      ]);
+
+      if (tripRes.error || !tripRes.data) {
+        setError(tripRes.error?.message ?? 'Trip not found or access denied.');
+        setLoading(false);
+        return;
+      }
+
+      const expRows = (expensesRes.data ?? []) as Expense[];
+      let splitRows: ExpenseSplit[] = [];
+      if (expRows.length > 0) {
+        const expIds = expRows.map((e) => e.id);
+        const splitsRes = await supabase
+          .from('expense_splits')
+          .select('*')
+          .in('expense_id', expIds);
+        splitRows = (splitsRes.data ?? []) as ExpenseSplit[];
+      }
+
+      const loadedTrip = tripRes.data as Trip;
+      const loadedMembers = (membersRes.data ?? []) as TripMember[];
+
+      setTrip(loadedTrip);
+      setMembers(loadedMembers);
+      setStops(sortStopsAscii((stopsRes.data ?? []) as RouteStop[]));
+      setLegs((legsRes.data ?? []) as RouteLeg[]);
+      setExpenses(expRows);
+      setSplits(splitRows);
+      setSettlements((settlementsRes.data ?? []) as SettlementRecord[]);
+      setActivities((activitiesRes.data ?? []) as TripActivity[]);
+
+      if (loadedTrip.is_demo && loadedMembers.length > 0) {
+        const saved =
+          typeof window !== 'undefined'
+            ? window.localStorage.getItem(`tripsplit_demo_persona_${loadedTrip.id}`)
+            : null;
+        if (saved && loadedMembers.some((m) => m.id === saved)) {
+          setDemoPersonaId(saved);
+        } else {
+          setDemoPersonaId((prev) => {
+            if (prev && loadedMembers.some((m) => m.id === prev)) return prev;
+            const admin = loadedMembers.find((m) => m.role === 'admin') ?? loadedMembers[0];
+            return admin.id;
+          });
+        }
+      }
+
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load trip');
+    } finally {
+      setLoading(false);
+    }
+  }, [tripId]);
+
+  useEffect(() => {
+    void Promise.resolve().then(() => fetchAll());
+  }, [fetchAll]);
+
+  const switchDemoPersona = useCallback(
+    (memberId: string) => {
+      setDemoPersonaId(memberId);
+      if (typeof window !== 'undefined' && trip) {
+        window.localStorage.setItem(`tripsplit_demo_persona_${trip.id}`, memberId);
+      }
+      const m = members.find((item) => item.id === memberId);
+      if (m) showToast('info', `Viewing as ${m.display_name} (${m.role})`);
+    },
+    [members, showToast, trip]
+  );
+
+  const currentMember = useMemo(() => {
+    if (trip?.is_demo && demoPersonaId) {
+      return members.find((m) => m.id === demoPersonaId) ?? members[0] ?? null;
+    }
+    if (!authUserId) return null;
+    return members.find((m) => m.user_id === authUserId) ?? null;
+  }, [authUserId, demoPersonaId, members, trip?.is_demo]);
+
+  // Real-time Postgres Changes + Presence
+  useEffect(() => {
+    if (!tripId || !authUserId) return;
+    const supabase = createClient();
+
+    const channel = supabase
+      .channel(`trip-live-${tripId}`, {
+        config: { presence: { key: currentMember?.id ?? authUserId } },
+      })
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trips', filter: `id=eq.${tripId}` },
+        () => fetchAll()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trip_members', filter: `trip_id=eq.${tripId}` },
+        () => fetchAll()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'route_stops', filter: `trip_id=eq.${tripId}` },
+        () => fetchAll()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'route_legs', filter: `trip_id=eq.${tripId}` },
+        () => fetchAll()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'expenses', filter: `trip_id=eq.${tripId}` },
+        () => fetchAll()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'expense_splits' },
+        () => fetchAll()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'settlements', filter: `trip_id=eq.${tripId}` },
+        () => fetchAll()
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trip_activities', filter: `trip_id=eq.${tripId}` },
+        () => fetchAll()
+      )
+      .on('presence', { event: 'sync' }, () => {
+        const state = channel.presenceState<{ name: string }>();
+        const names: string[] = [];
+        for (const entries of Object.values(state)) {
+          for (const entry of entries) {
+            if (entry.name) names.push(entry.name);
+          }
+        }
+        setOnlineMemberNames([...new Set(names)]);
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          await channel.track({
+            name: currentMember?.display_name ?? 'Traveler',
+            online_at: new Date().toISOString(),
+          });
+        }
+      });
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [tripId, authUserId, currentMember?.id, currentMember?.display_name, fetchAll]);
+
+  const analysis = useMemo(
+    () => computeSettlementAnalysis(members, expenses, splits, settlements),
+    [members, expenses, splits, settlements]
+  );
+
+  // Enrich a leg asynchronously with directions API (ORS or Haversine fallback)
+  const enrichLegMetrics = useCallback(
+    async (fromStop: RouteStop, toStop: RouteStop, mode: TravelMode) => {
+      try {
+        const res = await fetch('/api/directions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            from: { lat: fromStop.lat, lng: fromStop.lng },
+            to: { lat: toStop.lat, lng: toStop.lng },
+            mode,
+          }),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const supabase = createClient();
+        await supabase
+          .from('route_legs')
+          .update({
+            distance_km: data.distanceKm,
+            duration_mins: data.durationMins,
+            polyline_geojson: data.polylineGeojson,
+          })
+          .eq('trip_id', tripId)
+          .eq('from_stop_id', fromStop.id)
+          .eq('to_stop_id', toStop.id);
+      } catch {
+        // Fallback already safe
+      }
+    },
+    [tripId]
+  );
+
+  const insertStop = useCallback(
+    async (params: {
+      name: string;
+      lat: number | null;
+      lng: number | null;
+      insertAfterIndex: number; // -1 for start, stops.length - 1 for end
+      modeFromPrev?: TravelMode;
+      modeToNext?: TravelMode;
+      stayDurationMins?: number | null;
+      arrivalAt?: string | null;
+      departureAt?: string | null;
+      notes?: string;
+    }) => {
+      const supabase = createClient();
+      const prevStop = params.insertAfterIndex >= 0 ? stops[params.insertAfterIndex] : null;
+      const nextStop =
+        params.insertAfterIndex + 1 < stops.length ? stops[params.insertAfterIndex + 1] : null;
+
+      const sortKey = generateJitteredKeyBetween(
+        prevStop?.sort_key ?? null,
+        nextStop?.sort_key ?? null
+      );
+
+      const { data: newStopId, error: rpcErr } = await supabase.rpc('insert_route_stop_atomic', {
+        p_trip_id: tripId,
+        p_name: params.name,
+        p_lat: params.lat,
+        p_lng: params.lng,
+        p_sort_key: sortKey,
+        p_prev_stop_id: prevStop?.id ?? null,
+        p_next_stop_id: nextStop?.id ?? null,
+        p_mode_from_prev: params.modeFromPrev ?? 'car',
+        p_mode_to_next: params.modeToNext ?? 'car',
+        p_arrival_at: params.arrivalAt || null,
+        p_departure_at: params.departureAt || null,
+        p_stay_duration_mins: params.stayDurationMins ?? null,
+        p_notes: params.notes ?? '',
+        p_actor_member_id: currentMember?.id ?? null,
+      });
+
+      if (rpcErr) {
+        showToast('error', rpcErr.message);
+        return;
+      }
+
+      const syntheticNewStop: RouteStop = {
+        id: newStopId as string,
+        trip_id: tripId,
+        name: params.name,
+        lat: params.lat,
+        lng: params.lng,
+        sort_key: sortKey,
+        arrival_at: params.arrivalAt ?? null,
+        departure_at: params.departureAt ?? null,
+        stay_duration_mins: params.stayDurationMins ?? null,
+        notes: params.notes ?? '',
+        version: 1,
+      };
+
+      if (prevStop) {
+        await enrichLegMetrics(prevStop, syntheticNewStop, params.modeFromPrev ?? 'car');
+      }
+      if (nextStop) {
+        await enrichLegMetrics(syntheticNewStop, nextStop, params.modeToNext ?? 'car');
+      }
+
+      await fetchAll();
+      showToast('success', `Added "${params.name}" to route`);
+    },
+    [currentMember?.id, enrichLegMetrics, fetchAll, showToast, stops, tripId]
+  );
+
+  const updateStop = useCallback(
+    async (
+      stop: RouteStop,
+      patch: Partial<
+        Pick<RouteStop, 'name' | 'lat' | 'lng' | 'arrival_at' | 'departure_at' | 'stay_duration_mins' | 'notes'>
+      >
+    ) => {
+      const supabase = createClient();
+      const { data, error: updErr } = await supabase
+        .from('route_stops')
+        .update({ ...patch, version: stop.version + 1 })
+        .eq('id', stop.id)
+        .eq('version', stop.version)
+        .select('id');
+
+      if (updErr) {
+        showToast('error', updErr.message);
+        return;
+      }
+
+      if (!data || data.length === 0) {
+        await fetchAll();
+        showToast('info', 'Stop was updated by another member — synced latest version.');
+        return;
+      }
+
+      await fetchAll();
+      showToast('success', 'Stop updated');
+    },
+    [fetchAll, showToast]
+  );
+
+  const deleteStop = useCallback(
+    async (stopId: string) => {
+      const idx = stops.findIndex((s) => s.id === stopId);
+      if (idx === -1) return;
+      if (stops.length <= 2) {
+        showToast('error', 'A route needs at least an origin and a destination.');
+        return;
+      }
+
+      const supabase = createClient();
+      const prevStop = idx > 0 ? stops[idx - 1] : null;
+      const nextStop = idx + 1 < stops.length ? stops[idx + 1] : null;
+      const oldStop = stops[idx];
+
+      const { error: delErr } = await supabase.from('route_stops').delete().eq('id', stopId);
+      if (delErr) {
+        showToast('error', delErr.message);
+        return;
+      }
+
+      if (prevStop && nextStop) {
+        const metrics = estimateLegMetrics(prevStop, nextStop, 'car');
+        await supabase.from('route_legs').upsert(
+          {
+            trip_id: tripId,
+            from_stop_id: prevStop.id,
+            to_stop_id: nextStop.id,
+            travel_mode: 'car',
+            distance_km: metrics.distanceKm,
+            duration_mins: metrics.durationMins,
+          },
+          { onConflict: 'trip_id,from_stop_id,to_stop_id' }
+        );
+        await enrichLegMetrics(prevStop, nextStop, 'car');
+      }
+
+      await supabase.from('trip_activities').insert({
+        trip_id: tripId,
+        actor_member_id: currentMember?.id ?? null,
+        action_type: 'stop_removed',
+        summary: `Removed stop "${oldStop.name}"`,
+      });
+
+      await fetchAll();
+      showToast('info', `Removed "${oldStop.name}"`);
+    },
+    [currentMember?.id, enrichLegMetrics, fetchAll, showToast, stops, tripId]
+  );
+
+  const reorderStops = useCallback(
+    async (fromIndex: number, toIndex: number) => {
+      if (fromIndex === toIndex) return;
+      const working = [...stops];
+      const [moved] = working.splice(fromIndex, 1);
+      working.splice(toIndex, 0, moved);
+
+      const prevStop = toIndex > 0 ? working[toIndex - 1] : null;
+      const nextStop = toIndex + 1 < working.length ? working[toIndex + 1] : null;
+      const newKey = generateJitteredKeyBetween(
+        prevStop?.sort_key ?? null,
+        nextStop?.sort_key ?? null
+      );
+
+      // Optimistic local state update
+      const updatedMoved = { ...moved, sort_key: newKey, version: moved.version + 1 };
+      working[toIndex] = updatedMoved;
+      setStops(working);
+
+      const supabase = createClient();
+      const { data, error: updErr } = await supabase
+        .from('route_stops')
+        .update({ sort_key: newKey, version: moved.version + 1 })
+        .eq('id', moved.id)
+        .eq('version', moved.version)
+        .select('id');
+
+      if (updErr || !data || data.length === 0) {
+        await fetchAll();
+        showToast('info', 'Route modified concurrently — synced latest order.');
+        return;
+      }
+
+      // Heal route_legs to match new consecutive pairs
+      const desiredPairs = new Map<string, { from: RouteStop; to: RouteStop }>();
+      for (let i = 0; i < working.length - 1; i += 1) {
+        desiredPairs.set(`${working[i].id}::${working[i + 1].id}`, {
+          from: working[i],
+          to: working[i + 1],
+        });
+      }
+
+      const staleLegIds = legs
+        .filter((l) => !desiredPairs.has(`${l.from_stop_id}::${l.to_stop_id}`))
+        .map((l) => l.id);
+
+      if (staleLegIds.length > 0) {
+        await supabase.from('route_legs').delete().in('id', staleLegIds);
+      }
+
+      for (const [key, pair] of desiredPairs.entries()) {
+        const exists = legs.some((l) => `${l.from_stop_id}::${l.to_stop_id}` === key);
+        if (!exists) {
+          const est = estimateLegMetrics(pair.from, pair.to, 'car');
+          await supabase.from('route_legs').insert({
+            trip_id: tripId,
+            from_stop_id: pair.from.id,
+            to_stop_id: pair.to.id,
+            travel_mode: 'car',
+            distance_km: est.distanceKm,
+            duration_mins: est.durationMins,
+          });
+        }
+      }
+
+      await supabase.from('trip_activities').insert({
+        trip_id: tripId,
+        actor_member_id: currentMember?.id ?? null,
+        action_type: 'route_reordered',
+        summary: `Reordered stop "${moved.name}"`,
+      });
+
+      await fetchAll();
+    },
+    [currentMember?.id, fetchAll, legs, showToast, stops, tripId]
+  );
+
+  const updateLegMode = useCallback(
+    async (leg: RouteLeg | null, fromStop: RouteStop, toStop: RouteStop, mode: TravelMode) => {
+      const supabase = createClient();
+      const fallback = estimateLegMetrics(fromStop, toStop, mode);
+
+      if (leg) {
+        await supabase
+          .from('route_legs')
+          .update({
+            travel_mode: mode,
+            distance_km: fallback.distanceKm,
+            duration_mins: fallback.durationMins,
+            version: leg.version + 1,
+          })
+          .eq('id', leg.id);
+      } else {
+        await supabase.from('route_legs').insert({
+          trip_id: tripId,
+          from_stop_id: fromStop.id,
+          to_stop_id: toStop.id,
+          travel_mode: mode,
+          distance_km: fallback.distanceKm,
+          duration_mins: fallback.durationMins,
+        });
+      }
+
+      await enrichLegMetrics(fromStop, toStop, mode);
+      await supabase.from('trip_activities').insert({
+        trip_id: tripId,
+        actor_member_id: currentMember?.id ?? null,
+        action_type: 'mode_changed',
+        summary: `Changed ${fromStop.name} → ${toStop.name} travel mode to ${mode}`,
+      });
+      await fetchAll();
+      showToast('success', `Travel mode updated to ${mode}`);
+    },
+    [currentMember?.id, enrichLegMetrics, fetchAll, showToast, tripId]
+  );
+
+  const saveExpense = useCallback(
+    async (payload: SaveExpensePayload) => {
+      const supabase = createClient();
+      const { error: rpcErr } = await supabase.rpc('save_expense_with_splits', {
+        p_trip_id: tripId,
+        p_expense_id: payload.expenseId ?? null,
+        p_expected_version: payload.expectedVersion ?? null,
+        p_stop_id: payload.stopId,
+        p_title: payload.title,
+        p_category: payload.category,
+        p_expense_date: payload.expenseDate,
+        p_paid_by_member_id: payload.paidByMemberId,
+        p_split_type: payload.splitType,
+        p_is_fixed_cost: payload.isFixedCost,
+        p_amount_minor: payload.amountMinor,
+        p_original_currency: payload.originalCurrency,
+        p_original_amount_minor: payload.originalAmountMinor,
+        p_fx_rate: payload.fxRate,
+        p_splits: payload.splits,
+        p_actor_member_id: currentMember?.id ?? null,
+      });
+
+      if (rpcErr) {
+        if (rpcErr.message.includes('CONFLICT')) {
+          await fetchAll();
+          showToast('info', rpcErr.message);
+        } else {
+          showToast('error', rpcErr.message);
+        }
+        return false;
+      }
+
+      await fetchAll();
+      showToast('success', payload.expenseId ? 'Expense updated' : 'Expense added');
+      return true;
+    },
+    [currentMember?.id, fetchAll, showToast, tripId]
+  );
+
+  const deleteExpense = useCallback(
+    async (expense: Expense) => {
+      const supabase = createClient();
+      const { error: delErr } = await supabase.from('expenses').delete().eq('id', expense.id);
+      if (delErr) {
+        showToast('error', delErr.message);
+        return;
+      }
+      await supabase.from('trip_activities').insert({
+        trip_id: tripId,
+        actor_member_id: currentMember?.id ?? null,
+        action_type: 'expense_deleted',
+        summary: `Deleted expense "${expense.title}"`,
+      });
+      await fetchAll();
+      showToast('info', `Deleted "${expense.title}"`);
+    },
+    [currentMember?.id, fetchAll, showToast, tripId]
+  );
+
+  const markMemberLeft = useCallback(
+    async (member: TripMember, leftAt: string) => {
+      const supabase = createClient();
+      const safeLeft = leftAt < member.joined_at ? member.joined_at : leftAt;
+      const { error: updErr } = await supabase
+        .from('trip_members')
+        .update({ left_at: safeLeft, status: 'left' })
+        .eq('id', member.id);
+
+      if (updErr) {
+        showToast('error', updErr.message);
+        return;
+      }
+      await supabase.from('trip_activities').insert({
+        trip_id: tripId,
+        actor_member_id: currentMember?.id ?? null,
+        action_type: 'member_left',
+        summary: `${member.display_name} marked as left from ${safeLeft}`,
+      });
+      await fetchAll();
+      showToast('info', `${member.display_name} marked left on ${safeLeft}`);
+    },
+    [currentMember?.id, fetchAll, showToast, tripId]
+  );
+
+  const reactivateMember = useCallback(
+    async (member: TripMember) => {
+      const supabase = createClient();
+      const { error: updErr } = await supabase
+        .from('trip_members')
+        .update({ left_at: null, status: 'active' })
+        .eq('id', member.id);
+
+      if (updErr) {
+        showToast('error', updErr.message);
+        return;
+      }
+      await fetchAll();
+      showToast('success', `${member.display_name} reactivated`);
+    },
+    [fetchAll, showToast]
+  );
+
+  const updateMemberUpi = useCallback(
+    async (memberId: string, upiId: string) => {
+      const supabase = createClient();
+      const { error: updErr } = await supabase
+        .from('trip_members')
+        .update({ upi_id: upiId.trim() || null })
+        .eq('id', memberId);
+
+      if (updErr) {
+        showToast('error', updErr.message);
+        return;
+      }
+      await fetchAll();
+      showToast('success', 'UPI ID saved');
+    },
+    [fetchAll, showToast]
+  );
+
+  const addManualMember = useCallback(
+    async (displayName: string, joinedAt: string, upiId?: string) => {
+      const supabase = createClient();
+      const { error: insErr } = await supabase.from('trip_members').insert({
+        trip_id: tripId,
+        user_id: null,
+        display_name: displayName.trim(),
+        role: 'member',
+        upi_id: upiId?.trim() || null,
+        joined_at: joinedAt,
+        status: 'active',
+      });
+      if (insErr) {
+        showToast('error', insErr.message);
+        return false;
+      }
+      await supabase.from('trip_activities').insert({
+        trip_id: tripId,
+        actor_member_id: currentMember?.id ?? null,
+        action_type: 'member_added',
+        summary: `${displayName.trim()} added to trip (joined ${joinedAt})`,
+      });
+      await fetchAll();
+      showToast('success', `${displayName.trim()} added`);
+      return true;
+    },
+    [currentMember?.id, fetchAll, showToast, tripId]
+  );
+
+  const markSettlementPaid = useCallback(
+    async (params: {
+      fromMemberId: string;
+      toMemberId: string;
+      amountMinor: number;
+      method: 'upi' | 'cash' | 'bank';
+      referenceNote: string;
+    }) => {
+      const supabase = createClient();
+      const { error: insErr } = await supabase.from('settlements').insert({
+        trip_id: tripId,
+        from_member_id: params.fromMemberId,
+        to_member_id: params.toMemberId,
+        amount_minor: params.amountMinor,
+        status: 'paid',
+        payment_method: params.method,
+        reference_note: params.referenceNote,
+      });
+      if (insErr) {
+        showToast('error', insErr.message);
+        return false;
+      }
+
+      const fromName = members.find((m) => m.id === params.fromMemberId)?.display_name ?? 'Member';
+      const toName = members.find((m) => m.id === params.toMemberId)?.display_name ?? 'Member';
+      await supabase.from('trip_activities').insert({
+        trip_id: tripId,
+        actor_member_id: currentMember?.id ?? null,
+        action_type: 'settlement_paid',
+        summary: `${fromName} settled payment to ${toName} (${params.method.toUpperCase()})`,
+      });
+      await fetchAll();
+      showToast('success', 'Settlement recorded & balances updated');
+      return true;
+    },
+    [currentMember?.id, fetchAll, members, showToast, tripId]
+  );
+
+  const toggleTripStatus = useCallback(
+    async (nextStatus: 'active' | 'closed') => {
+      if (!trip) return;
+      const supabase = createClient();
+      const { data, error: updErr } = await supabase
+        .from('trips')
+        .update({ status: nextStatus, version: trip.version + 1 })
+        .eq('id', trip.id)
+        .eq('version', trip.version)
+        .select('id');
+
+      if (updErr) {
+        showToast('error', updErr.message);
+        return;
+      }
+      if (!data || data.length === 0) {
+        await fetchAll();
+        showToast('info', 'Trip updated concurrently — refreshed latest state.');
+        return;
+      }
+      await supabase.from('trip_activities').insert({
+        trip_id: tripId,
+        actor_member_id: currentMember?.id ?? null,
+        action_type: nextStatus === 'closed' ? 'trip_closed' : 'trip_reopened',
+        summary: nextStatus === 'closed' ? 'Admin closed the trip for final settlement' : 'Admin reopened the trip',
+      });
+      await fetchAll();
+      showToast('success', nextStatus === 'closed' ? 'Trip closed — settlement ready!' : 'Trip reopened');
+    },
+    [currentMember?.id, fetchAll, showToast, trip, tripId]
+  );
+
+  return {
+    loading,
+    error,
+    toast,
+    setToast,
+    trip,
+    members,
+    stops,
+    legs,
+    expenses,
+    splits,
+    settlements,
+    activities,
+    onlineMemberNames,
+    currentMember,
+    isAdmin: currentMember?.role === 'admin',
+    analysis,
+    switchDemoPersona,
+    refresh: fetchAll,
+    insertStop,
+    updateStop,
+    deleteStop,
+    reorderStops,
+    updateLegMode,
+    saveExpense,
+    deleteExpense,
+    markMemberLeft,
+    reactivateMember,
+    updateMemberUpi,
+    addManualMember,
+    markSettlementPaid,
+    toggleTripStatus,
+  };
+}

@@ -1,0 +1,106 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { estimateLegMetrics } from '@/lib/finance/haversine';
+import type { TravelMode } from '@/lib/finance/types';
+
+const ORS_PROFILES: Partial<Record<TravelMode, string>> = {
+  car: 'driving-car',
+  bus: 'driving-hgv',
+  bike: 'cycling-regular',
+  walking: 'foot-walking',
+};
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const from = body.from as { lat: number | null; lng: number | null };
+    const to = body.to as { lat: number | null; lng: number | null };
+    const mode = (body.mode ?? 'car') as TravelMode;
+
+    const fallback = estimateLegMetrics(from, to, mode);
+    if (
+      from?.lat == null ||
+      from?.lng == null ||
+      to?.lat == null ||
+      to?.lng == null
+    ) {
+      return NextResponse.json({
+        distanceKm: fallback.distanceKm,
+        durationMins: fallback.durationMins,
+        polylineGeojson: null,
+        source: 'haversine',
+      });
+    }
+
+    const straightLineGeoJson = {
+      type: 'LineString',
+      coordinates: [
+        [from.lng, from.lat],
+        [to.lng, to.lat],
+      ],
+    };
+
+    const apiKey = process.env.OPENROUTESERVICE_API_KEY;
+    const orsProfile = ORS_PROFILES[mode];
+
+    if (!apiKey || !orsProfile) {
+      return NextResponse.json({
+        distanceKm: fallback.distanceKm,
+        durationMins: fallback.durationMins,
+        polylineGeojson: straightLineGeoJson,
+        source: 'haversine',
+      });
+    }
+
+    const res = await fetch(
+      `https://api.openrouteservice.org/v2/directions/${orsProfile}/geojson`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          coordinates: [
+            [from.lng, from.lat],
+            [to.lng, to.lat],
+          ],
+        }),
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+
+    if (!res.ok) {
+      return NextResponse.json({
+        distanceKm: fallback.distanceKm,
+        durationMins: fallback.durationMins,
+        polylineGeojson: straightLineGeoJson,
+        source: 'haversine',
+      });
+    }
+
+    const data = await res.json();
+    const feature = data?.features?.[0];
+    const summary = feature?.properties?.summary;
+
+    if (!feature?.geometry || !summary) {
+      return NextResponse.json({
+        distanceKm: fallback.distanceKm,
+        durationMins: fallback.durationMins,
+        polylineGeojson: straightLineGeoJson,
+        source: 'haversine',
+      });
+    }
+
+    return NextResponse.json({
+      distanceKm: Math.round((summary.distance / 1000) * 10) / 10,
+      durationMins: Math.max(1, Math.round(summary.duration / 60)),
+      polylineGeojson: feature.geometry,
+      source: 'openrouteservice',
+    });
+  } catch {
+    return NextResponse.json(
+      { distanceKm: null, durationMins: null, polylineGeojson: null, source: 'fallback' },
+      { status: 200 }
+    );
+  }
+}
